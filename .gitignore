@@ -1,0 +1,12 @@
+node_modules/
+dist/
+release/
+data/
+src-tauri/target/
+src-tauri/resources/*.dll
+vcam-dll/*.dll
+vcam-dll/*.exe
+*.exe
+*.pem
+*.key
+github_token.txt
