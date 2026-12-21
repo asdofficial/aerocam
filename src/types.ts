@@ -23,6 +23,15 @@ export interface NetworkInterfaceInfo {
   name: string;
   ip: string;
   score: number;
+  kind?: "usb" | "wifi" | "ethernet" | "virtual";
+}
+
+export interface UsbStatus {
+  adb_found: boolean;
+  adb_devices: string[];
+  adb_unauthorized: boolean;
+  usb_interfaces: NetworkInterfaceInfo[];
+  https_port: number;
 }
 
 export interface AppInfo {

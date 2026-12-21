@@ -51,6 +51,12 @@ export function App() {
           onRegisterVcam={engine.registerVcam}
           onFixFirewall={engine.fixFirewall}
           onToggleTestSignal={engine.toggleTestSignal}
+          usbStatus={engine.usbStatus}
+          usbBusy={engine.usbBusy}
+          usbMessage={engine.usbMessage}
+          onRefreshUsb={engine.refreshUsb}
+          onConnectAndroidUsb={engine.connectAndroidUsb}
+          onInstallAdb={engine.installAdbTool}
           updateSlot={updateButton}
         />
       );
@@ -155,6 +161,12 @@ export function App() {
             onRegisterVcam={engine.registerVcam}
             onFixFirewall={engine.fixFirewall}
             onToggleTestSignal={engine.toggleTestSignal}
+            usbStatus={engine.usbStatus}
+            usbBusy={engine.usbBusy}
+            usbMessage={engine.usbMessage}
+            onRefreshUsb={engine.refreshUsb}
+            onConnectAndroidUsb={engine.connectAndroidUsb}
+            onInstallAdb={engine.installAdbTool}
             updateSlot={updateButton}
             onClose={() => engine.setShowQrModal(false)}
           />

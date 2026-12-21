@@ -6,11 +6,34 @@ pub struct NetworkInterfaceInfo {
     pub name: String,
     pub ip: String,
     pub score: i32,
+    pub kind: String, // "usb" | "wifi" | "ethernet" | "virtual"
 }
 
-fn score_interface(name: &str, ip: &str) -> i32 {
+fn classify_and_score(name: &str, ip: &str) -> (String, i32) {
     let lower = name.to_lowercase();
     let mut score = 0;
+
+    let is_usb = lower.contains("apple mobile device")
+        || lower.contains("iphone")
+        || lower.contains("rndis")
+        || lower.contains("android")
+        || lower.contains("usb")
+        || ip.starts_with("172.20.10.")
+        || ip.starts_with("192.168.42.");
+
+    if is_usb {
+        return ("usb".to_string(), 110);
+    }
+
+    let is_virtual = lower.contains("virtualbox")
+        || lower.contains("vmware")
+        || lower.contains("vethernet")
+        || lower.contains("wsl")
+        || lower.contains("hyper-v")
+        || lower.contains("tailscale")
+        || lower.contains("zerotier")
+        || ip.starts_with("192.168.56.")
+        || ip.starts_with("169.254.");
 
     if ip.starts_with("192.168.1.") || ip.starts_with("192.168.0.") {
         score += 50;
@@ -22,27 +45,20 @@ fn score_interface(name: &str, ip: &str) -> i32 {
         score += 10;
     }
 
-    if lower.contains("wi-fi") || lower.contains("wlan") || lower.contains("wireless") {
+    let kind = if is_virtual {
+        score -= 100;
+        "virtual"
+    } else if lower.contains("wi-fi") || lower.contains("wlan") || lower.contains("wireless") {
         score += 40;
+        "wifi"
     } else if lower.contains("ethernet") || lower.contains("lan") {
         score += 30;
-    }
+        "ethernet"
+    } else {
+        "ethernet"
+    };
 
-    // Deprioritize virtual adapters
-    if lower.contains("virtualbox")
-        || lower.contains("vmware")
-        || lower.contains("vethernet")
-        || lower.contains("wsl")
-        || lower.contains("hyper-v")
-        || lower.contains("tailscale")
-        || lower.contains("zerotier")
-        || ip.starts_with("192.168.56.")
-        || ip.starts_with("169.254.")
-    {
-        score -= 100;
-    }
-
-    score
+    (kind.to_string(), score)
 }
 
 pub fn list_lan_interfaces() -> Vec<NetworkInterfaceInfo> {
@@ -57,11 +73,12 @@ pub fn list_lan_interfaces() -> Vec<NetworkInterfaceInfo> {
                 if ip.starts_with("169.254.") {
                     continue;
                 }
-                let score = score_interface(&iface.name, &ip);
+                let (kind, score) = classify_and_score(&iface.name, &ip);
                 list.push(NetworkInterfaceInfo {
                     name: iface.name,
                     ip,
                     score,
+                    kind,
                 });
             }
         }

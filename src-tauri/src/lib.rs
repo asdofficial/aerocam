@@ -3,6 +3,7 @@ mod network;
 mod server;
 mod system;
 mod tls;
+mod usb;
 mod vcam_shm;
 
 use std::fs;
@@ -83,6 +84,29 @@ async fn install_update(app: tauri::AppHandle, download_url: String) -> Result<(
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn get_usb_status(state: State<'_, DesktopState>) -> Result<usb::UsbStatus, String> {
+    let port = state.https_port;
+    tokio::task::spawn_blocking(move || usb::get_usb_status(port))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn connect_android_usb(state: State<'_, DesktopState>) -> Result<String, String> {
+    let port = state.https_port;
+    tokio::task::spawn_blocking(move || usb::connect_android_usb(port))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_adb_tool() -> Result<String, String> {
+    tokio::task::spawn_blocking(usb::install_adb_tool)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[allow(deprecated)]
@@ -133,6 +157,9 @@ pub fn run() {
             fix_firewall,
             set_hud_mode,
             install_update,
+            get_usb_status,
+            connect_android_usb,
+            install_adb_tool,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

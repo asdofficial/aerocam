@@ -7,6 +7,7 @@ import type {
   NetworkInterfaceInfo,
   TelemetryStats,
   UiPreset,
+  UsbStatus,
 } from "../types";
 
 const DEFAULT_CONFIG: AerocamConfig = {
@@ -43,6 +44,15 @@ export function useAerocamEngine() {
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
   const [showPresetModal, setShowPresetModal] = useState<boolean>(false);
+  const [usbStatus, setUsbStatus] = useState<UsbStatus>({
+    adb_found: false,
+    adb_devices: [],
+    adb_unauthorized: false,
+    usb_interfaces: [],
+    https_port: 8443,
+  });
+  const [usbBusy, setUsbBusy] = useState<boolean>(false);
+  const [usbMessage, setUsbMessage] = useState<string>("");
 
   const [telemetry, setTelemetry] = useState<TelemetryStats>({
     connected: false,
@@ -442,6 +452,48 @@ export function useAerocamEngine() {
     await invoke("fix_firewall");
   }, []);
 
+  const refreshUsb = useCallback(async () => {
+    try {
+      const [status, ifaces] = await Promise.all([
+        invoke<UsbStatus>("get_usb_status"),
+        invoke<NetworkInterfaceInfo[]>("get_network_info"),
+      ]);
+      setUsbStatus(status);
+      setInterfaces(ifaces);
+    } catch {}
+  }, []);
+
+  const connectAndroidUsb = useCallback(async () => {
+    setUsbBusy(true);
+    setUsbMessage("");
+    try {
+      const msg = await invoke<string>("connect_android_usb");
+      setUsbMessage(msg);
+    } catch (err) {
+      setUsbMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUsbBusy(false);
+    }
+  }, []);
+
+  const installAdbTool = useCallback(async () => {
+    setUsbBusy(true);
+    setUsbMessage("Downloading Android Platform-Tools...");
+    try {
+      const msg = await invoke<string>("install_adb_tool");
+      setUsbMessage(msg);
+      await refreshUsb();
+    } catch (err) {
+      setUsbMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUsbBusy(false);
+    }
+  }, [refreshUsb]);
+
+  useEffect(() => {
+    refreshUsb();
+  }, [refreshUsb]);
+
   return {
     config,
     updateField,
@@ -465,5 +517,11 @@ export function useAerocamEngine() {
     toggleTestSignal,
     registerVcam,
     fixFirewall,
+    usbStatus,
+    usbBusy,
+    usbMessage,
+    refreshUsb,
+    connectAndroidUsb,
+    installAdbTool,
   };
 }

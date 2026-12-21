@@ -1,6 +1,6 @@
 [package]
 name = "aerocam"
-version = "1.0.3"
+version = "1.0.4"
 description = "Aerocam - Lightweight Wireless Phone Webcam & Mic for Windows 11"
 authors = ["Aerocam"]
 edition = "2021"
