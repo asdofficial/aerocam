@@ -180,9 +180,33 @@ export function useAerocamEngine() {
     ws.binaryType = "arraybuffer";
     wsRef.current = ws;
 
+    const pendingRemoteIce: RTCIceCandidateInit[] = [];
+
+    const waitIceGather = (peer: RTCPeerConnection, timeoutMs = 450) =>
+      new Promise<void>((resolve) => {
+        if (peer.iceGatheringState === "complete") {
+          resolve();
+          return;
+        }
+        const timer = setTimeout(resolve, timeoutMs);
+        const onState = () => {
+          if (peer.iceGatheringState === "complete") {
+            clearTimeout(timer);
+            peer.removeEventListener("icegatheringstatechange", onState);
+            resolve();
+          }
+        };
+        peer.addEventListener("icegatheringstatechange", onState);
+      });
+
     const handleOffer = async (offer: { session_id: string; sdp: string; device_name?: string }) => {
       sessionIdRef.current = offer.session_id;
-      if (pcRef.current) pcRef.current.close();
+      pendingRemoteIce.length = 0;
+      if (pcRef.current) {
+        pcRef.current.onconnectionstatechange = null;
+        pcRef.current.onicecandidate = null;
+        pcRef.current.close();
+      }
 
       const pc = new RTCPeerConnection({ iceServers: [] });
       pcRef.current = pc;
@@ -262,6 +286,7 @@ export function useAerocamEngine() {
       };
 
       pc.onconnectionstatechange = () => {
+        if (pcRef.current !== pc) return;
         if (pc.connectionState === "disconnected" || pc.connectionState === "failed") {
           setTelemetry((prev) => ({ ...prev, connected: false, sourceMode: "none" }));
           invoke("set_vcam_streaming", { active: false }).catch(() => {});
@@ -269,13 +294,23 @@ export function useAerocamEngine() {
       };
 
       await pc.setRemoteDescription({ type: "offer", sdp: offer.sdp });
+      while (pendingRemoteIce.length > 0) {
+        const c = pendingRemoteIce.shift();
+        if (c) {
+          try {
+            await pc.addIceCandidate(c);
+          } catch {}
+        }
+      }
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+      await waitIceGather(pc, 450);
 
+      if (pcRef.current !== pc || !pc.localDescription) return;
       await fetch(`${ipcBase}/ipc/answer`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: offer.session_id, sdp: answer.sdp }),
+        body: JSON.stringify({ session_id: offer.session_id, sdp: pc.localDescription.sdp }),
       });
     };
 
@@ -286,11 +321,15 @@ export function useAerocamEngine() {
         if (data.offer) {
           await handleOffer(data.offer);
         }
-        if (Array.isArray(data.ice) && pcRef.current) {
+        if (Array.isArray(data.ice)) {
           for (const c of data.ice) {
-            try {
-              await pcRef.current.addIceCandidate(c);
-            } catch {}
+            if (pcRef.current && pcRef.current.remoteDescription) {
+              try {
+                await pcRef.current.addIceCandidate(c);
+              } catch {}
+            } else {
+              pendingRemoteIce.push(c);
+            }
           }
         }
       } catch {}

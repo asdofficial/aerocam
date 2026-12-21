@@ -86,11 +86,14 @@ pub fn unregister_vcam_dll(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 pub fn add_firewall_rule(port: u16) -> Result<(), String> {
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
     let params = format!(
-        "advfirewall firewall add rule name=\"Aerocam LAN\" dir=in action=allow protocol=TCP localport={}",
-        port
+        "/C netsh advfirewall firewall delete rule name=\"Aerocam LAN\" & netsh advfirewall firewall add rule name=\"Aerocam LAN\" dir=in action=allow protocol=TCP localport={} profile=any & netsh advfirewall firewall delete rule name=\"Aerocam WebRTC\" & netsh advfirewall firewall add rule name=\"Aerocam WebRTC\" dir=in action=allow program=\"{}\" profile=any",
+        port, exe
     );
-    run_elevated("netsh.exe", &params)
+    run_elevated("cmd.exe", &params)
 }
 
 pub fn set_hud_window_mode(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {

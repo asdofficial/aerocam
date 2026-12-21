@@ -79,11 +79,14 @@ async fn phone_offer(
     Json(payload): Json<SdpPayload>,
 ) -> Json<serde_json::Value> {
     if let Ok(mut sig) = state.signaling.lock() {
+        let is_new_session = sig.active_session_id != payload.session_id;
         sig.active_session_id = payload.session_id.clone();
         sig.pending_offer = Some(payload);
         sig.pending_answer = None;
-        sig.phone_ice.clear();
-        sig.desktop_ice.clear();
+        if is_new_session {
+            sig.phone_ice.clear();
+            sig.desktop_ice.clear();
+        }
     }
     Json(serde_json::json!({ "ok": true }))
 }

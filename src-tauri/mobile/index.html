@@ -131,6 +131,7 @@
     let dc = null;
     let pollTimer = null;
     let statsTimer = null;
+    let reconnTimer = null;
     let wakeLock = null;
     let sessionId = "";
 
@@ -234,16 +235,55 @@
       });
     }
 
+    function waitIceGather(peer, timeoutMs = 600) {
+      return new Promise((resolve) => {
+        if (peer.iceGatheringState === "complete") {
+          resolve();
+          return;
+        }
+        const timer = setTimeout(resolve, timeoutMs);
+        const onState = () => {
+          if (peer.iceGatheringState === "complete") {
+            clearTimeout(timer);
+            peer.removeEventListener("icegatheringstatechange", onState);
+            resolve();
+          }
+        };
+        peer.addEventListener("icegatheringstatechange", onState);
+      });
+    }
+
+    function scheduleReconnect(delayMs) {
+      if (reconnTimer) return;
+      setStatus("Reconnecting...", "conn");
+      reconnTimer = setTimeout(() => {
+        reconnTimer = null;
+        connectWebRTC();
+      }, delayMs);
+    }
+
     async function connectWebRTC() {
-      if (pc) { pc.close(); pc = null; }
+      if (reconnTimer) { clearTimeout(reconnTimer); reconnTimer = null; }
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+      if (pc) {
+        pc.onconnectionstatechange = null;
+        pc.onicecandidate = null;
+        pc.close();
+        pc = null;
+      }
 
-      sessionId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      const thisSession = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      sessionId = thisSession;
+      let offerSent = false;
+      const localIceQueue = [];
+      const remoteIceQueue = [];
+
       setStatus("Connecting...", "conn");
 
-      pc = new RTCPeerConnection({ iceServers: [] });
-      dc = pc.createDataChannel("aerocam-ctrl");
+      const thisPc = new RTCPeerConnection({ iceServers: [] });
+      pc = thisPc;
+      dc = thisPc.createDataChannel("aerocam-ctrl");
       dc.onmessage = async (ev) => {
         try {
           const cmd = JSON.parse(ev.data);
@@ -265,53 +305,80 @@
         } catch {}
       };
 
-      stream.getTracks().forEach(t => pc.addTrack(t, stream));
+      stream.getTracks().forEach(t => thisPc.addTrack(t, stream));
 
-      pc.onicecandidate = async (ev) => {
-        if (ev.candidate) {
-          fetch("/api/phone/ice", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ session_id: sessionId, candidate: ev.candidate }),
-          }).catch(() => {});
+      const sendIce = (candidate) => {
+        fetch("/api/phone/ice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id: thisSession, candidate }),
+        }).catch(() => {});
+      };
+
+      thisPc.onicecandidate = (ev) => {
+        if (thisPc !== pc || !ev.candidate) return;
+        if (!offerSent) {
+          localIceQueue.push(ev.candidate);
+        } else {
+          sendIce(ev.candidate);
         }
       };
 
-      pc.onconnectionstatechange = () => {
-        if (!pc) return;
-        if (pc.connectionState === "connected") {
+      thisPc.onconnectionstatechange = () => {
+        if (thisPc !== pc) return;
+        if (thisPc.connectionState === "connected") {
+          if (reconnTimer) { clearTimeout(reconnTimer); reconnTimer = null; }
           setStatus(`LIVE · ${state.res.toUpperCase()} ${state.fps}`, "live");
           applyBitrate();
-        } else if (pc.connectionState === "disconnected" || pc.connectionState === "failed") {
-          setStatus("Reconnecting...", "conn");
-          setTimeout(() => connectWebRTC(), 1500);
+        } else if (thisPc.connectionState === "failed") {
+          scheduleReconnect(2000);
+        } else if (thisPc.connectionState === "disconnected") {
+          setTimeout(() => {
+            if (thisPc === pc && (thisPc.connectionState === "disconnected" || thisPc.connectionState === "failed")) {
+              scheduleReconnect(500);
+            }
+          }, 3500);
         }
       };
 
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
+      const offer = await thisPc.createOffer();
+      await thisPc.setLocalDescription(offer);
+      await waitIceGather(thisPc, 600);
+      if (thisPc !== pc) return;
 
       await fetch("/api/phone/offer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          session_id: sessionId,
-          sdp: offer.sdp,
+          session_id: thisSession,
+          sdp: thisPc.localDescription.sdp,
           device_name: navigator.platform || "Mobile",
         }),
       });
+      offerSent = true;
+      while (localIceQueue.length > 0) {
+        sendIce(localIceQueue.shift());
+      }
 
       pollTimer = setInterval(async () => {
-        if (!pc) return;
+        if (thisPc !== pc) return;
         try {
-          const res = await fetch(`/api/phone/poll?session=${encodeURIComponent(sessionId)}`);
+          const res = await fetch(`/api/phone/poll?session=${encodeURIComponent(thisSession)}`);
           const data = await res.json();
-          if (data.answer && pc.signalingState === "have-local-offer") {
-            await pc.setRemoteDescription({ type: "answer", sdp: data.answer.sdp });
+          if (thisPc !== pc) return;
+          if (data.answer && thisPc.signalingState === "have-local-offer") {
+            await thisPc.setRemoteDescription({ type: "answer", sdp: data.answer.sdp });
+            while (remoteIceQueue.length > 0) {
+              try { await thisPc.addIceCandidate(remoteIceQueue.shift()); } catch {}
+            }
           }
           if (Array.isArray(data.ice)) {
             for (const c of data.ice) {
-              try { await pc.addIceCandidate(c); } catch {}
+              if (thisPc.remoteDescription) {
+                try { await thisPc.addIceCandidate(c); } catch {}
+              } else {
+                remoteIceQueue.push(c);
+              }
             }
           }
         } catch {}
