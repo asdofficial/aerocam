@@ -27,37 +27,45 @@ export const GlassAuroraLayout: React.FC<Props> = ({
 }) => {
   return (
     <div
-      className="w-full h-full p-4 flex gap-4 relative overflow-hidden"
+      className="w-full h-full p-4 flex flex-col lg:flex-row gap-4 relative overflow-y-auto lg:overflow-hidden"
       style={{
         background:
           "radial-gradient(circle at 15% 20%, rgba(56,189,248,0.16), transparent 45%), radial-gradient(circle at 85% 80%, rgba(99,102,241,0.18), transparent 45%), #07080D",
       }}
     >
-      {/* Main preview + floating bottom dock (#09) */}
-      <div className="relative flex-1 rounded-2xl overflow-hidden border border-white/15 bg-black/40 backdrop-blur-xl">
+      {/* Main preview + floating bottom dock */}
+      <div className="relative flex-1 min-h-[260px] rounded-2xl overflow-hidden border border-white/15 bg-black/40 backdrop-blur-xl">
         <VideoViewport canvasRef={canvasRef} config={config} telemetry={telemetry} className="w-full h-full" />
 
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 px-4 py-2 rounded-2xl bg-white/10 backdrop-blur-2xl border border-white/20 shadow-2xl">
           <button
             onClick={() => updateField("mic_enabled", !config.mic_enabled)}
+            aria-label={config.mic_enabled ? "Mute microphone" : "Unmute microphone"}
+            title={config.mic_enabled ? "Mute mic (Ctrl+M)" : "Unmute mic (Ctrl+M)"}
             className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
           >
             {config.mic_enabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4 text-red-400" />}
           </button>
           <button
             onClick={() => updateField("mirror", !config.mirror)}
+            aria-label="Toggle mirror"
+            title="Mirror (Ctrl+F)"
             className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
           >
             <FlipHorizontal className="w-4 h-4" />
           </button>
           <button
             onClick={onOpenQr}
+            aria-label="Open QR pairing"
+            title="Pairing (Ctrl+Q)"
             className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
           >
             <QrCode className="w-4 h-4" />
           </button>
           <button
             onClick={onOpenLayouts}
+            aria-label="Switch layout"
+            title="Switch layout"
             className="p-2 rounded-xl bg-sky-400/20 hover:bg-sky-400/30 text-sky-300 cursor-pointer"
           >
             <LayoutGrid className="w-4 h-4" />
@@ -66,7 +74,7 @@ export const GlassAuroraLayout: React.FC<Props> = ({
       </div>
 
       {/* Right glass sidebar */}
-      <aside className="w-64 shrink-0 rounded-2xl bg-white/[0.06] backdrop-blur-2xl border border-white/15 p-4 flex flex-col justify-between">
+      <aside className="w-full lg:w-64 shrink-0 rounded-2xl bg-white/[0.06] backdrop-blur-2xl border border-white/15 p-4 flex flex-col justify-between gap-4">
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">

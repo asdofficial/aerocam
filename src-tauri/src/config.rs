@@ -2,12 +2,49 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiPreset {
+    Continuity,
+    Hud,
+    Bento,
+    Hybrid,
+    Aurora,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Resolution {
+    #[serde(rename = "720p")]
+    R720p,
+    #[serde(rename = "1080p")]
+    R1080p,
+    #[serde(rename = "4k")]
+    R4k,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorPreset {
+    Natural,
+    Vivid,
+    Studio,
+    Mono,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AspectMode {
+    Cover,
+    Contain,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AerocamConfig {
-    pub ui_preset: String, // "continuity" | "hud" | "bento" | "hybrid" | "aurora"
-    pub resolution: String, // "720p" | "1080p" | "4k"
-    pub fps: u32,           // 30 | 60
+    pub ui_preset: UiPreset,
+    pub resolution: Resolution,
+    pub fps: u32,           // 24 | 30 | 60
     pub port: u16,          // default 8443
     pub mic_enabled: bool,
     pub audio_sink_id: String,
@@ -17,17 +54,17 @@ pub struct AerocamConfig {
     pub contrast: i32,      // -50..50
     pub saturation: i32,    // -50..50
     pub zoom: f32,          // 1.0..3.0
-    pub color_preset: String, // "natural" | "vivid" | "studio" | "mono"
+    pub color_preset: ColorPreset,
     pub guides: bool,
     pub always_on_top: bool,
-    pub aspect_mode: String, // "cover" | "contain"
+    pub aspect_mode: AspectMode,
 }
 
 impl Default for AerocamConfig {
     fn default() -> Self {
         Self {
-            ui_preset: "hybrid".to_string(),
-            resolution: "1080p".to_string(),
+            ui_preset: UiPreset::Hybrid,
+            resolution: Resolution::R1080p,
             fps: 60,
             port: 8443,
             mic_enabled: true,
@@ -38,10 +75,10 @@ impl Default for AerocamConfig {
             contrast: 0,
             saturation: 0,
             zoom: 1.0,
-            color_preset: "natural".to_string(),
+            color_preset: ColorPreset::Natural,
             guides: false,
             always_on_top: false,
-            aspect_mode: "cover".to_string(),
+            aspect_mode: AspectMode::Cover,
         }
     }
 }
@@ -84,4 +121,32 @@ pub fn save_config(cfg: &AerocamConfig) -> Result<(), String> {
 
 pub fn get_version() -> String {
     include_str!("../../VERSION.txt").trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_roundtrip() {
+        let cfg = AerocamConfig::default();
+        let json = serde_json::to_string(&cfg).expect("serialize");
+        let parsed: AerocamConfig = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(parsed.ui_preset, UiPreset::Hybrid);
+        assert_eq!(parsed.resolution, Resolution::R1080p);
+        assert_eq!(parsed.color_preset, ColorPreset::Natural);
+        assert_eq!(parsed.aspect_mode, AspectMode::Cover);
+        assert_eq!(parsed.fps, 60);
+    }
+
+    #[test]
+    fn enum_serde_values() {
+        let json = r#"{"ui_preset":"bento","resolution":"4k","fps":24,"color_preset":"mono","aspect_mode":"contain"}"#;
+        let parsed: AerocamConfig = serde_json::from_str(json).expect("deserialize");
+        assert_eq!(parsed.ui_preset, UiPreset::Bento);
+        assert_eq!(parsed.resolution, Resolution::R4k);
+        assert_eq!(parsed.fps, 24);
+        assert_eq!(parsed.color_preset, ColorPreset::Mono);
+        assert_eq!(parsed.aspect_mode, AspectMode::Contain);
+    }
 }

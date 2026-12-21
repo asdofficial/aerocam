@@ -3,7 +3,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::network::{list_lan_interfaces, NetworkInterfaceInfo};
+use crate::network::{list_lan_interfaces, NetworkInterfaceInfo, NetworkKind};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const PLATFORM_TOOLS_URL: &str =
@@ -52,7 +52,7 @@ pub fn find_adb_path() -> Option<PathBuf> {
         }
     }
 
-    if let Ok(out) = Command::new("where.exe")
+    if let Ok(out) = Command::new("C:\\Windows\\System32\\where.exe")
         .arg("adb")
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -74,7 +74,7 @@ pub fn find_adb_path() -> Option<PathBuf> {
 pub fn get_usb_status(https_port: u16) -> UsbStatus {
     let usb_interfaces: Vec<NetworkInterfaceInfo> = list_lan_interfaces()
         .into_iter()
-        .filter(|i| i.kind == "usb")
+        .filter(|i| i.kind == NetworkKind::Usb)
         .collect();
 
     let Some(adb) = find_adb_path() else {
@@ -129,8 +129,8 @@ pub fn get_usb_status(https_port: u16) -> UsbStatus {
     }
 }
 
-pub fn connect_android_usb(https_port: u16) -> Result<String, String> {
-    let adb = find_adb_path().ok_or_else(|| "ADB not found. Click Install ADB Tool first.".to_string())?;
+pub fn connect_android_usb(https_port: u16, pairing_token: &str) -> Result<String, String> {
+    let adb = find_adb_path().ok_or_else(|| "ADB not found. Click Install ADB first.".to_string())?;
     let port_map = format!("tcp:{}", https_port);
 
     let rev = Command::new(&adb)
@@ -148,13 +148,13 @@ pub fn connect_android_usb(https_port: u16) -> Result<String, String> {
         });
     }
 
-    let url = format!("https://localhost:{}", https_port);
+    let url = format!("https://localhost:{}/?token={}", https_port, pairing_token);
     let _ = Command::new(&adb)
         .args(["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", &url])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
 
-    Ok(format!("Opened {} on Android via USB", url))
+    Ok(format!("Opened https://localhost:{} on Android via USB", https_port))
 }
 
 pub fn install_adb_tool() -> Result<String, String> {
@@ -181,7 +181,7 @@ pub fn install_adb_tool() -> Result<String, String> {
         zip_str.replace('\'', "''"),
         dest_str.replace('\'', "''")
     );
-    let unzip = Command::new("powershell.exe")
+    let unzip = Command::new("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
         .args(["-NoProfile", "-Command", &ps_cmd])
         .creation_flags(CREATE_NO_WINDOW)
         .status()

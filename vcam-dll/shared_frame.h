@@ -10,22 +10,26 @@
 #define AEROCAM_MAX_HEIGHT      2160u
 #define AEROCAM_MAX_FRAME_BYTES (AEROCAM_MAX_WIDTH * AEROCAM_MAX_HEIGHT * 2u) /* YUY2: 2 bytes/pixel */
 
-#pragma pack(push, 1)
+/* Naturally aligned 64-byte header (no packed pragma) */
 typedef struct AerocamShmHeader {
-    uint32_t magic;
-    uint32_t version;
-    uint32_t width;
-    uint32_t height;
-    uint32_t fps;
-    uint32_t active_slot;      /* 0 or 1 */
-    uint64_t frame_seq;        /* incremented each frame */
-    uint64_t last_timestamp_ms;
-    uint32_t is_streaming;     /* 0 = standby, 1 = live */
-    uint8_t  reserved[20];     /* pad to 64 bytes */
+    uint32_t magic;             /* offset  0 */
+    uint32_t version;           /* offset  4 */
+    uint32_t width;             /* offset  8 */
+    uint32_t height;            /* offset 12 */
+    uint32_t fps;               /* offset 16 */
+    uint32_t active_slot;       /* offset 20 (0 or 1) */
+    uint64_t frame_seq;         /* offset 24 (seqlock: odd=writing, even=stable) */
+    uint64_t last_timestamp_ms; /* offset 32 */
+    uint32_t is_streaming;      /* offset 40 (0=standby, 1=live) */
+    uint32_t pad0;              /* offset 44 */
+    uint8_t  reserved[16];      /* offset 48..63 */
 } AerocamShmHeader;
+
+#ifdef __cplusplus
+static_assert(sizeof(AerocamShmHeader) == 64, "AerocamShmHeader must be 64 bytes");
+#endif
 
 typedef struct AerocamShmBuffer {
     AerocamShmHeader header;
     uint8_t slots[2][AEROCAM_MAX_FRAME_BYTES];
 } AerocamShmBuffer;
-#pragma pack(pop)

@@ -1,4 +1,3 @@
-import React from "react";
 import { useAerocamEngine } from "./hooks/useAerocamEngine";
 import { useUpdater } from "./hooks/useUpdater";
 import { UpdateButton } from "./components/UpdateButton";

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Aerocam Mobile</title>
@@ -10,7 +10,7 @@
     :root {
       --bg: #000000;
       --card: #111216;
-      --border: rgba(255,255,255,0.1);
+      --border: rgba(255,255,255,0.12);
       --cyan: #38BDF8;
       --green: #10B981;
       --red: #EF4444;
@@ -19,15 +19,20 @@
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
-      margin: 0; padding: 0; height: 100%; width: 100%;
+      margin: 0; padding: 0; height: 100%; height: 100dvh; width: 100%;
       background: var(--bg); color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
       overflow: hidden;
     }
-    .app { display: flex; flex-direction: column; height: 100%; padding: env(safe-area-inset-top) 14px env(safe-area-inset-bottom); }
+    .app {
+      display: flex; flex-direction: column; height: 100%;
+      padding: env(safe-area-inset-top) 14px env(safe-area-inset-bottom);
+      gap: 8px;
+    }
     .topbar {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 4px;
+      padding: 8px 4px 2px;
+      flex-shrink: 0;
     }
     .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
@@ -37,25 +42,35 @@
       font-size: 12px; color: var(--muted); background: var(--card);
       border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px;
     }
+    .main {
+      display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 10px;
+      padding-bottom: 8px;
+    }
     .preview-wrap {
-      position: relative; flex: 1; background: #07080a;
+      position: relative; flex: 1; min-height: 0; background: #07080a;
       border-radius: 18px; overflow: hidden; border: 1px solid var(--border);
       display: flex; align-items: center; justify-content: center;
     }
     video { width: 100%; height: 100%; object-fit: cover; }
     .hero-overlay {
-      position: absolute; inset: 0; background: rgba(0,0,0,0.72);
+      position: absolute; inset: 0; background: rgba(0,0,0,0.78);
       display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 14px; padding: 24px; text-align: center;
+      gap: 12px; padding: 20px; text-align: center;
     }
+    .error-banner {
+      display: none; max-width: 300px; padding: 10px 12px; border-radius: 10px;
+      background: rgba(239,68,68,0.16); border: 1px solid rgba(239,68,68,0.45);
+      color: #FCA5A5; font-size: 12px; line-height: 1.4;
+    }
+    .error-banner.show { display: block; }
     .hero-btn {
       background: var(--cyan); color: #041018; border: none; border-radius: 14px;
-      padding: 16px 28px; font-size: 16px; font-weight: 700; cursor: pointer;
+      padding: 14px 24px; font-size: 15px; font-weight: 700; cursor: pointer;
     }
     .controls {
-      display: flex; flex-direction: column; gap: 10px; padding: 12px 0 6px;
+      display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
     }
-    .row { display: flex; gap: 8px; overflow-x: auto; }
+    .row { display: flex; gap: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .btn {
       flex: 1; min-width: 64px; background: var(--card); color: var(--text);
       border: 1px solid var(--border); border-radius: 12px;
@@ -63,13 +78,17 @@
       white-space: nowrap; text-align: center;
     }
     .btn.active { border-color: var(--cyan); color: var(--cyan); background: rgba(56,189,248,0.12); }
-    .btn.danger { border-color: var(--red); color: var(--red); }
     .blackout {
       position: fixed; inset: 0; background: #000000; z-index: 999;
       display: none; align-items: center; justify-content: center;
-      color: #222; font-size: 13px; user-select: none;
+      color: #52525b; font-size: 13px; user-select: none;
     }
     .blackout.show { display: flex; }
+
+    @media (orientation: landscape) and (max-height: 520px) {
+      .main { flex-direction: row; align-items: stretch; }
+      .controls { width: 250px; justify-content: center; overflow-y: auto; }
+    }
   </style>
 </head>
 <body>
@@ -82,36 +101,39 @@
       <div id="statusPill" class="pill">Ready</div>
     </div>
 
-    <div class="preview-wrap">
-      <video id="localVideo" autoplay playsinline muted></video>
-      <div id="hero" class="hero-overlay">
-        <div style="font-size:18px;font-weight:700;">Connect Phone Camera</div>
-        <div style="font-size:13px;color:var(--muted);max-width:280px;">
-          Allow camera & microphone access to stream directly to your Windows 11 PC over local Wi-Fi.
+    <div class="main">
+      <div class="preview-wrap">
+        <video id="localVideo" autoplay playsinline muted></video>
+        <div id="hero" class="hero-overlay">
+          <div style="font-size:18px;font-weight:700;">Start Phone Camera</div>
+          <div style="font-size:13px;color:var(--muted);max-width:280px;">
+            Tap below and allow camera &amp; mic access to stream directly to your PC.
+          </div>
+          <div id="errorBanner" class="error-banner" role="alert"></div>
+          <button id="startBtn" class="hero-btn">Start Camera &amp; Connect</button>
         </div>
-        <button id="startBtn" class="hero-btn">Start Camera &amp; Connect</button>
       </div>
-    </div>
 
-    <div class="controls">
-      <div class="row" id="lensRow">
-        <button class="btn active" data-facing="environment">Back</button>
-        <button class="btn" data-facing="user">Front</button>
-      </div>
-      <div class="row">
-        <button class="btn" id="res720">720p</button>
-        <button class="btn active" id="res1080">1080p</button>
-        <button class="btn" id="res4k">4K</button>
-      </div>
-      <div class="row">
-        <button class="btn" id="fps24">24 FPS</button>
-        <button class="btn" id="fps30">30 FPS</button>
-        <button class="btn active" id="fps60">60 FPS</button>
-      </div>
-      <div class="row">
-        <button class="btn active" id="micBtn">Mic ON</button>
-        <button class="btn" id="torchBtn">Flash</button>
-        <button class="btn" id="blackoutBtn">OLED Dim</button>
+      <div class="controls">
+        <div class="row" id="lensRow">
+          <button class="btn active" data-facing="environment">Back</button>
+          <button class="btn" data-facing="user">Front</button>
+        </div>
+        <div class="row">
+          <button class="btn" id="res720">720p</button>
+          <button class="btn active" id="res1080">1080p</button>
+          <button class="btn" id="res4k">4K</button>
+        </div>
+        <div class="row">
+          <button class="btn" id="fps24">24 FPS</button>
+          <button class="btn" id="fps30">30 FPS</button>
+          <button class="btn active" id="fps60">60 FPS</button>
+        </div>
+        <div class="row">
+          <button class="btn active" id="micBtn">Mic ON</button>
+          <button class="btn" id="torchBtn">Flash</button>
+          <button class="btn" id="blackoutBtn">OLED Dim</button>
+        </div>
       </div>
     </div>
   </div>
@@ -121,10 +143,35 @@
   <script>
     const localVideo = document.getElementById("localVideo");
     const hero = document.getElementById("hero");
+    const errorBanner = document.getElementById("errorBanner");
     const startBtn = document.getElementById("startBtn");
     const statusPill = document.getElementById("statusPill");
     const dot = document.getElementById("dot");
     const blackout = document.getElementById("blackout");
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const pairingToken = urlParams.get("token") || "";
+
+    function authHeaders() {
+      const h = { "Content-Type": "application/json" };
+      if (pairingToken) h["X-Aerocam-Token"] = pairingToken;
+      return h;
+    }
+
+    function createSessionId() {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID();
+      }
+      const arr = new Uint8Array(16);
+      window.crypto.getRandomValues(arr);
+      return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function showError(msg) {
+      errorBanner.textContent = msg;
+      errorBanner.classList.add("show");
+      hero.style.display = "flex";
+    }
 
     let stream = null;
     let pc = null;
@@ -135,7 +182,7 @@
     let wakeLock = null;
     let sessionId = "";
 
-    let state = {
+    const state = {
       res: "1080p",
       fps: 60,
       facing: "environment",
@@ -160,7 +207,9 @@
         if ("wakeLock" in navigator) {
           wakeLock = await navigator.wakeLock.request("screen");
         }
-      } catch {}
+      } catch (err) {
+        console.warn("WakeLock unavailable:", err);
+      }
     }
 
     async function startStream() {
@@ -170,7 +219,7 @@
         : { facingMode: state.facing, width: { ideal: r.w }, height: { ideal: r.h }, frameRate: { ideal: state.fps } };
 
       if (stream) {
-        stream.getTracks().forEach(t => t.stop());
+        stream.getTracks().forEach((t) => t.stop());
       }
 
       stream = await navigator.mediaDevices.getUserMedia({
@@ -188,7 +237,7 @@
     async function enumerateLenses() {
       try {
         const devs = await navigator.mediaDevices.enumerateDevices();
-        const cams = devs.filter(d => d.kind === "videoinput");
+        const cams = devs.filter((d) => d.kind === "videoinput");
         if (cams.length > 0) {
           const row = document.getElementById("lensRow");
           row.innerHTML = "";
@@ -203,7 +252,9 @@
             row.appendChild(btn);
           });
         }
-      } catch {}
+      } catch (err) {
+        console.warn("Lens enumeration failed:", err);
+      }
     }
 
     async function restartAndReplaceTracks() {
@@ -230,7 +281,7 @@
           p.encodings[0].maxBitrate = bps;
           p.encodings[0].maxFramerate = state.fps;
           p.degradationPreference = "maintain-framerate";
-          try { await s.setParameters(p); } catch {}
+          try { await s.setParameters(p); } catch (err) { console.warn("setParameters failed:", err); }
         }
       });
     }
@@ -241,7 +292,6 @@
           resolve();
           return;
         }
-        const timer = setTimeout(resolve, timeoutMs);
         const onState = () => {
           if (peer.iceGatheringState === "complete") {
             clearTimeout(timer);
@@ -249,6 +299,10 @@
             resolve();
           }
         };
+        const timer = setTimeout(() => {
+          peer.removeEventListener("icegatheringstatechange", onState);
+          resolve();
+        }, timeoutMs);
         peer.addEventListener("icegatheringstatechange", onState);
       });
     }
@@ -273,7 +327,12 @@
         pc = null;
       }
 
-      const thisSession = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      if (!pairingToken) {
+        showError("Missing pairing token. Rescan the QR code shown on your PC.");
+        return;
+      }
+
+      const thisSession = createSessionId();
       sessionId = thisSession;
       let offerSent = false;
       const localIceQueue = [];
@@ -294,7 +353,7 @@
             await restartAndReplaceTracks();
           } else if (cmd.type === "set_mic") {
             state.mic = !!cmd.enabled;
-            if (stream) stream.getAudioTracks().forEach(t => t.enabled = state.mic);
+            if (stream) stream.getAudioTracks().forEach((t) => (t.enabled = state.mic));
             document.getElementById("micBtn").classList.toggle("active", state.mic);
             document.getElementById("micBtn").textContent = state.mic ? "Mic ON" : "Mic OFF";
           } else if (cmd.type === "set_torch") {
@@ -302,17 +361,19 @@
           } else if (cmd.type === "set_blackout") {
             blackout.classList.toggle("show", !!cmd.enabled);
           }
-        } catch {}
+        } catch (err) {
+          console.warn("DataChannel command error:", err);
+        }
       };
 
-      stream.getTracks().forEach(t => thisPc.addTrack(t, stream));
+      stream.getTracks().forEach((t) => thisPc.addTrack(t, stream));
 
       const sendIce = (candidate) => {
         fetch("/api/phone/ice", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: authHeaders(),
           body: JSON.stringify({ session_id: thisSession, candidate }),
-        }).catch(() => {});
+        }).catch((err) => console.warn("ICE POST failed:", err));
       };
 
       thisPc.onicecandidate = (ev) => {
@@ -346,15 +407,20 @@
       await waitIceGather(thisPc, 600);
       if (thisPc !== pc) return;
 
-      await fetch("/api/phone/offer", {
+      const offerRes = await fetch("/api/phone/offer", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({
           session_id: thisSession,
           sdp: thisPc.localDescription.sdp,
           device_name: navigator.platform || "Mobile",
         }),
       });
+      if (!offerRes.ok) {
+        showError(`Pairing rejected (${offerRes.status}). Rescan the QR code on your PC.`);
+        return;
+      }
+
       offerSent = true;
       while (localIceQueue.length > 0) {
         sendIce(localIceQueue.shift());
@@ -363,25 +429,28 @@
       pollTimer = setInterval(async () => {
         if (thisPc !== pc) return;
         try {
-          const res = await fetch(`/api/phone/poll?session=${encodeURIComponent(thisSession)}`);
+          const res = await fetch(`/api/phone/poll?session=${encodeURIComponent(thisSession)}&token=${encodeURIComponent(pairingToken)}`);
+          if (!res.ok) return;
           const data = await res.json();
           if (thisPc !== pc) return;
           if (data.answer && thisPc.signalingState === "have-local-offer") {
             await thisPc.setRemoteDescription({ type: "answer", sdp: data.answer.sdp });
             while (remoteIceQueue.length > 0) {
-              try { await thisPc.addIceCandidate(remoteIceQueue.shift()); } catch {}
+              try { await thisPc.addIceCandidate(remoteIceQueue.shift()); } catch (err) { console.warn("Queued ICE failed:", err); }
             }
           }
           if (Array.isArray(data.ice)) {
             for (const c of data.ice) {
               if (thisPc.remoteDescription) {
-                try { await thisPc.addIceCandidate(c); } catch {}
+                try { await thisPc.addIceCandidate(c); } catch (err) { console.warn("ICE add failed:", err); }
               } else {
                 remoteIceQueue.push(c);
               }
             }
           }
-        } catch {}
+        } catch (err) {
+          console.warn("Poll error:", err);
+        }
       }, 350);
 
       statsTimer = setInterval(async () => {
@@ -413,7 +482,9 @@
       try {
         await vt.applyConstraints({ advanced: [{ torch: state.torch }] });
         document.getElementById("torchBtn").classList.toggle("active", state.torch);
-      } catch {}
+      } catch (err) {
+        console.warn("Torch toggle unsupported:", err);
+      }
     }
 
     function updateQualityButtons() {
@@ -429,14 +500,14 @@
     }
 
     startBtn.onclick = async () => {
+      errorBanner.classList.remove("show");
       try {
         hero.style.display = "none";
         await requestWakeLock();
         await startStream();
         await connectWebRTC();
       } catch (err) {
-        hero.style.display = "flex";
-        alert("Camera error: " + (err.message || err));
+        showError(`Camera error: ${err && err.message ? err.message : String(err)}. Check browser camera permission and reload.`);
       }
     };
 
@@ -459,7 +530,7 @@
 
     document.getElementById("micBtn").onclick = () => {
       state.mic = !state.mic;
-      if (stream) stream.getAudioTracks().forEach(t => t.enabled = state.mic);
+      if (stream) stream.getAudioTracks().forEach((t) => (t.enabled = state.mic));
       document.getElementById("micBtn").classList.toggle("active", state.mic);
       document.getElementById("micBtn").textContent = state.mic ? "Mic ON" : "Mic OFF";
     };

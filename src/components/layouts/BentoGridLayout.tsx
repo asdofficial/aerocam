@@ -54,12 +54,12 @@ export const BentoGridLayout: React.FC<Props> = ({
       </div>
 
       {/* Top row: Preview + Quick QR */}
-      <div className="grid grid-cols-12 gap-3 flex-1 min-h-0">
-        <div className="col-span-8 rounded-2xl overflow-hidden border border-white/10 bg-[#17191E]">
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 flex-1 min-h-0">
+        <div className="md:col-span-8 min-h-[220px] rounded-2xl overflow-hidden border border-white/10 bg-[#17191E]">
           <VideoViewport canvasRef={canvasRef} config={config} telemetry={telemetry} className="w-full h-full" />
         </div>
 
-        <div className="col-span-4 rounded-2xl bg-[#17191E] border border-white/10 p-4 flex flex-col items-center justify-between text-center">
+        <div className="md:col-span-4 rounded-2xl bg-[#17191E] border border-white/10 p-4 flex flex-col items-center justify-between text-center gap-2">
           <div className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
             <QrCode className="w-3.5 h-3.5 text-sky-400" />
             <span>Quick Connect</span>
@@ -74,8 +74,8 @@ export const BentoGridLayout: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Bottom 4 Bento Tiles (#06) */}
-      <div className="grid grid-cols-4 gap-3">
+      {/* Bottom 4 Bento Tiles */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-2xl bg-[#17191E] border border-white/10 p-3.5 space-y-2">
           <div className="text-[11px] text-slate-400 uppercase font-semibold">Video</div>
           <div className="flex gap-1">

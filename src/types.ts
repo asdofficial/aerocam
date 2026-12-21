@@ -38,6 +38,7 @@ export interface AppInfo {
   version: string;
   ipc_port: number;
   https_port: number;
+  pairing_token: string;
   vcam_registered: boolean;
 }
 
@@ -54,9 +55,9 @@ export interface TelemetryStats {
 }
 
 export const UI_PRESET_META: { id: UiPreset; name: string; desc: string }[] = [
-  { id: "hybrid", name: "Hybrid OLED", desc: "Studio workspace with right inspector" },
-  { id: "continuity", name: "Continuity", desc: "Borderless preview with floating dock" },
-  { id: "hud", name: "Compact HUD", desc: "Floating always-on-top mini window" },
-  { id: "bento", name: "Bento Grid", desc: "Modular cards with quick-connect QR" },
-  { id: "aurora", name: "Glass Aurora", desc: "Frosted glass with ambient depth" },
+  { id: "hybrid", name: "Hybrid OLED", desc: "Preview with right control panel" },
+  { id: "continuity", name: "Continuity", desc: "Full preview with floating dock" },
+  { id: "hud", name: "Compact HUD", desc: "Small always-on-top window" },
+  { id: "bento", name: "Bento Grid", desc: "Cards with always-visible QR" },
+  { id: "aurora", name: "Glass Aurora", desc: "Translucent panels with soft glow" },
 ];

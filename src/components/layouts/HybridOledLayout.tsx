@@ -32,9 +32,9 @@ export const HybridOledLayout: React.FC<Props> = ({
   const [tab, setTab] = useState<"camera" | "audio" | "connect">("camera");
 
   return (
-    <div className="w-full h-full bg-[#0A0A0C] p-3.5 flex gap-3.5">
-      {/* Left 75% rounded borderless preview (#07) */}
-      <div className="relative flex-1 rounded-2xl overflow-hidden border border-white/10">
+    <div className="w-full h-full bg-[#0A0A0C] p-3.5 flex flex-col lg:flex-row gap-3.5 overflow-y-auto lg:overflow-hidden">
+      {/* Left rounded borderless preview */}
+      <div className="relative flex-1 min-h-[260px] rounded-2xl overflow-hidden border border-white/10">
         <VideoViewport canvasRef={canvasRef} config={config} telemetry={telemetry} className="w-full h-full" />
 
         <div className="absolute top-3.5 left-3.5 flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-xs">
@@ -60,8 +60,8 @@ export const HybridOledLayout: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Right 280px translucent inspector */}
-      <aside className="w-[280px] shrink-0 rounded-2xl bg-[#111217]/90 border border-white/10 p-4 flex flex-col justify-between">
+      {/* Right translucent inspector */}
+      <aside className="w-full lg:w-[280px] shrink-0 rounded-2xl bg-[#111217]/90 border border-white/10 p-4 flex flex-col justify-between gap-4">
         <div className="space-y-4">
           {/* Tabs */}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/40 border border-white/5">

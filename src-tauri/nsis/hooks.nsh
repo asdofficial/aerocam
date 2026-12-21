@@ -16,16 +16,16 @@
     ${DisableX64FSRedirection}
     nsExec::ExecToLog '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\resources\AerocamVcam.dll"'
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam LAN"'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam LAN" dir=in action=allow protocol=TCP localport=8443 profile=any'
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam LAN" dir=in action=allow protocol=TCP localport=8443 profile=private,domain'
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam WebRTC"'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam WebRTC" dir=in action=allow program="$INSTDIR\aerocam.exe" profile=any'
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam WebRTC" dir=in action=allow program="$INSTDIR\aerocam.exe" profile=private,domain'
     ${EnableX64FSRedirection}
   ${Else}
     nsExec::ExecToLog '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\resources\AerocamVcam.dll"'
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam LAN"'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam LAN" dir=in action=allow protocol=TCP localport=8443 profile=any'
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam LAN" dir=in action=allow protocol=TCP localport=8443 profile=private,domain'
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam WebRTC"'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam WebRTC" dir=in action=allow program="$INSTDIR\aerocam.exe" profile=any'
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam WebRTC" dir=in action=allow program="$INSTDIR\aerocam.exe" profile=private,domain'
   ${EndIf}
 !macroend
 

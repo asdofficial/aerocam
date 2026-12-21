@@ -1,10 +1,22 @@
-use std::path::PathBuf;
+use sha2::{Digest, Sha256};
+use std::io::Read;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+use subtle::ConstantTimeEq;
 use tauri::{LogicalSize, Manager, Size};
 use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, HKEY_LOCAL_MACHINE, KEY_READ};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const VCAM_CLSID: &str = "{9B4F2C8E-6A12-4F81-9E3A-7C5D1B2A4E01}";
+const REGSVR32_EXE: &str = "C:\\Windows\\System32\\regsvr32.exe";
+const NETSH_EXE: &str = "C:\\Windows\\System32\\netsh.exe";
+const CURL_EXE: &str = "C:\\Windows\\System32\\curl.exe";
+const POWERSHELL_EXE: &str = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+const ALLOWED_UPDATE_PREFIX: &str = "https://github.com/asdofficial/aerocam/releases/download/";
 
 pub fn is_vcam_registered() -> bool {
     let subkey = format!("SOFTWARE\\Classes\\CLSID\\{}", VCAM_CLSID);
@@ -76,35 +88,63 @@ fn run_elevated(exe: &str, params: &str) -> Result<(), String> {
 pub fn register_vcam_dll(app: &tauri::AppHandle) -> Result<(), String> {
     let dll = find_vcam_dll(app).ok_or_else(|| "AerocamVcam.dll not found".to_string())?;
     let params = format!("/s \"{}\"", dll.display());
-    run_elevated("regsvr32.exe", &params)
+    run_elevated(REGSVR32_EXE, &params)
 }
 
 pub fn unregister_vcam_dll(app: &tauri::AppHandle) -> Result<(), String> {
     let dll = find_vcam_dll(app).ok_or_else(|| "AerocamVcam.dll not found".to_string())?;
     let params = format!("/u /s \"{}\"", dll.display());
-    run_elevated("regsvr32.exe", &params)
+    run_elevated(REGSVR32_EXE, &params)
 }
 
 pub fn add_firewall_rule(port: u16) -> Result<(), String> {
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let params = format!(
-        "/C netsh advfirewall firewall delete rule name=\"Aerocam LAN\" & netsh advfirewall firewall add rule name=\"Aerocam LAN\" dir=in action=allow protocol=TCP localport={} profile=any & netsh advfirewall firewall delete rule name=\"Aerocam WebRTC\" & netsh advfirewall firewall add rule name=\"Aerocam WebRTC\" dir=in action=allow program=\"{}\" profile=any",
-        port, exe
+        .map_err(|e| e.to_string())?;
+
+    if exe.contains('"') || exe.chars().any(|c| c.is_control()) {
+        return Err("Invalid executable path for firewall rule".to_string());
+    }
+
+    // Call netsh.exe directly (no cmd.exe shell interpolation) on private,domain profiles only
+    let _ = run_elevated(
+        NETSH_EXE,
+        "advfirewall firewall delete rule name=\"Aerocam LAN\"",
     );
-    run_elevated("cmd.exe", &params)
+    let lan_args = format!(
+        "advfirewall firewall add rule name=\"Aerocam LAN\" dir=in action=allow protocol=TCP localport={} profile=private,domain",
+        port
+    );
+    run_elevated(NETSH_EXE, &lan_args)?;
+
+    let _ = run_elevated(
+        NETSH_EXE,
+        "advfirewall firewall delete rule name=\"Aerocam WebRTC\"",
+    );
+    let webrtc_args = format!(
+        "advfirewall firewall add rule name=\"Aerocam WebRTC\" dir=in action=allow program=\"{}\" profile=private,domain",
+        exe
+    );
+    run_elevated(NETSH_EXE, &webrtc_args)
 }
 
 pub fn set_hud_window_mode(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.set_always_on_top(enabled);
         if enabled {
+            let _ = win.set_min_size(Some(Size::Logical(LogicalSize {
+                width: 380.0,
+                height: 300.0,
+            })));
             let _ = win.set_size(Size::Logical(LogicalSize {
                 width: 460.0,
                 height: 390.0,
             }));
         } else {
+            let _ = win.set_min_size(Some(Size::Logical(LogicalSize {
+                width: 760.0,
+                height: 520.0,
+            })));
             let _ = win.set_size(Size::Logical(LogicalSize {
                 width: 1180.0,
                 height: 740.0,
@@ -114,31 +154,118 @@ pub fn set_hud_window_mode(app: &tauri::AppHandle, enabled: bool) -> Result<(), 
     Ok(())
 }
 
-pub fn download_and_launch_update(app: &tauri::AppHandle, url: String) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const ALLOWED_PREFIX: &str = "https://github.com/asdofficial/aerocam/releases/download/";
+fn sanitize_filename(url: &str) -> String {
+    let raw = url.rsplit('/').next().unwrap_or("Aerocam_setup.exe");
+    let clean: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{}_{}", ts, clean)
+}
 
-    if !url.starts_with(ALLOWED_PREFIX) || !url.ends_with(".exe") {
+fn compute_sha256_hex(path: &Path) -> Result<String, String> {
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|b| format!("{:02x}", b)).collect())
+}
+
+fn verify_sha256_ct(expected_hex: &str, actual_hex: &str) -> bool {
+    let exp = expected_hex.trim().trim_start_matches("sha256:").to_ascii_lowercase();
+    let act = actual_hex.trim().to_ascii_lowercase();
+    if exp.len() != 64 || act.len() != 64 {
+        return false;
+    }
+    exp.as_bytes().ct_eq(act.as_bytes()).into()
+}
+
+fn has_valid_authenticode_signature(path: &Path) -> bool {
+    let p_str = path.to_string_lossy().replace('\'', "''");
+    let ps_cmd = format!(
+        "(Get-AuthenticodeSignature -LiteralPath '{}').Status",
+        p_str
+    );
+    match Command::new(POWERSHELL_EXE)
+        .args(["-NoProfile", "-Command", &ps_cmd])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            String::from_utf8_lossy(&out.stdout).trim() == "Valid"
+        }
+        _ => false,
+    }
+}
+
+pub fn download_and_launch_update(
+    app: &tauri::AppHandle,
+    url: String,
+    expected_sha256: Option<String>,
+) -> Result<(), String> {
+    if !url.starts_with(ALLOWED_UPDATE_PREFIX) || !url.ends_with(".exe") {
         return Err("Invalid update URL".to_string());
     }
 
-    let dest = std::env::temp_dir().join("Aerocam_update_setup.exe");
+    let local_app = std::env::var("LOCALAPPDATA").map_err(|_| "LOCALAPPDATA not set".to_string())?;
+    let updates_dir = PathBuf::from(local_app).join("Aerocam").join("updates");
+    std::fs::create_dir_all(&updates_dir).map_err(|e| e.to_string())?;
+
+    let dest = updates_dir.join(sanitize_filename(&url));
     let dest_str = dest.to_string_lossy().to_string();
 
-    let status = std::process::Command::new("C:\\Windows\\System32\\curl.exe")
+    let status = Command::new(CURL_EXE)
         .args(["-fsSL", "--retry", "2", "-o", &dest_str, &url])
         .creation_flags(CREATE_NO_WINDOW)
         .status()
         .map_err(|e| format!("Failed to start curl: {}", e))?;
 
     if !status.success() {
+        let _ = std::fs::remove_file(&dest);
         return Err("Download failed".to_string());
     }
 
     let meta = std::fs::metadata(&dest).map_err(|e| e.to_string())?;
     if meta.len() < 1_000_000 {
+        let _ = std::fs::remove_file(&dest);
         return Err("Downloaded installer is incomplete".to_string());
+    }
+
+    // Verify integrity via SHA-256 (from release metadata or .sha256 sidecar) or Authenticode
+    let actual_sha = compute_sha256_hex(&dest)?;
+    let mut verified = false;
+
+    if let Some(exp) = expected_sha256 {
+        if verify_sha256_ct(&exp, &actual_sha) {
+            verified = true;
+        } else {
+            let _ = std::fs::remove_file(&dest);
+            return Err("Update checksum mismatch (SHA-256 verification failed)".to_string());
+        }
+    } else if has_valid_authenticode_signature(&dest) {
+        verified = true;
+    }
+
+    if !verified {
+        let _ = std::fs::remove_file(&dest);
+        return Err("Update rejected: missing SHA-256 checksum and valid signature".to_string());
     }
 
     let mut verb_w: Vec<u16> = "open".encode_utf16().collect();

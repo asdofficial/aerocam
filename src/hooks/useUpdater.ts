@@ -28,13 +28,20 @@ function isNewer(latest: string, current: string): boolean {
 }
 
 export function getShortVersion(raw: string): string {
-  return raw.split("|")[0].trim().replace(/^v/i, "") || "1.0.2";
+  return raw.split("|")[0].trim().replace(/^v/i, "") || "1.0.5";
+}
+
+interface ReleaseAsset {
+  name?: string;
+  browser_download_url?: string;
+  digest?: string;
 }
 
 export function useUpdater(currentVersion: string) {
   const [status, setStatus] = useState<UpdateStatus>("idle");
   const [latestVersion, setLatestVersion] = useState<string>("");
   const [downloadUrl, setDownloadUrl] = useState<string>("");
+  const [expectedSha256, setExpectedSha256] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const autoCheckedRef = useRef(false);
 
@@ -52,11 +59,7 @@ export function useUpdater(currentVersion: string) {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const tag = String(data.tag_name || "");
-        const assets: Array<{ name?: string; browser_download_url?: string }> = Array.isArray(
-          data.assets
-        )
-          ? data.assets
-          : [];
+        const assets: ReleaseAsset[] = Array.isArray(data.assets) ? data.assets : [];
         const installer =
           assets.find((a) => a.name?.toLowerCase().endsWith("-setup.exe")) ||
           assets.find((a) => a.name?.toLowerCase().endsWith(".exe"));
@@ -64,6 +67,11 @@ export function useUpdater(currentVersion: string) {
         if (tag && installer?.browser_download_url && isNewer(tag, currentVersion)) {
           setLatestVersion(getShortVersion(tag));
           setDownloadUrl(installer.browser_download_url);
+          setExpectedSha256(
+            typeof installer.digest === "string" && installer.digest.startsWith("sha256:")
+              ? installer.digest.slice(7)
+              : null
+          );
           setStatus("available");
         } else if (!silent) {
           setStatus("latest");
@@ -86,12 +94,12 @@ export function useUpdater(currentVersion: string) {
     setStatus("downloading");
     setErrorMsg("");
     try {
-      await invoke("install_update", { downloadUrl });
+      await invoke("install_update", { downloadUrl, expectedSha256 });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Update failed");
       setStatus("error");
     }
-  }, [downloadUrl, status]);
+  }, [downloadUrl, expectedSha256, status]);
 
   useEffect(() => {
     if (autoCheckedRef.current || !currentVersion) return;

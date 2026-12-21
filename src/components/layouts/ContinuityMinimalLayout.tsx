@@ -45,10 +45,11 @@ export const ContinuityMinimalLayout: React.FC<LayoutProps> = ({
 
         <div className="absolute top-3.5 right-3.5">{updateSlot}</div>
 
-        {/* Floating bottom pill toolbar (#01) */}
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#121318]/80 backdrop-blur-xl border border-white/15 shadow-2xl">
+        {/* Floating bottom pill toolbar */}
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 max-w-[95%] overflow-x-auto flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#121318]/80 backdrop-blur-xl border border-white/15 shadow-2xl">
           <button
             onClick={() => updateField("mic_enabled", !config.mic_enabled)}
+            aria-label={config.mic_enabled ? "Mute microphone" : "Unmute microphone"}
             title="Toggle Mic (Ctrl+M)"
             className={`p-2.5 rounded-full transition cursor-pointer ${
               config.mic_enabled ? "bg-white/10 text-white" : "bg-red-500/20 text-red-400"

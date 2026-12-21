@@ -212,23 +212,69 @@ class AerocamPin : public IPin, public IAMStreamConfig, public IKsPropertySet, p
         }
     }
 
+    static bool IsValidDims(int w, int h) {
+        return w > 0 && h > 0 && (w & 1) == 0 &&
+               w <= (int)AEROCAM_MAX_WIDTH && h <= (int)AEROCAM_MAX_HEIGHT;
+    }
+
     static void CopyScaleYUY2(const uint8_t* src, int sw, int sh, uint8_t* dst, int dw, int dh) {
         if (sw == dw && sh == dh) {
             memcpy(dst, src, (size_t)dw * (size_t)dh * 2u);
             return;
         }
+        // Fixed-point 16.16 scaling (no per-pixel integer division)
+        const uint32_t xStep = ((uint32_t)sw << 16) / (uint32_t)dw;
+        const uint32_t yStep = ((uint32_t)sh << 16) / (uint32_t)dh;
+        uint32_t syFp = 0;
         for (int y = 0; y < dh; y++) {
-            int sy = (y * sh) / dh;
+            const int sy = (int)(syFp >> 16);
+            syFp += yStep;
             const uint8_t* srow = src + (size_t)sy * (size_t)sw * 2u;
             uint8_t* drow = dst + (size_t)y * (size_t)dw * 2u;
+            uint32_t sxFp = 0;
             for (int x = 0; x < dw; x += 2) {
-                int sx = ((x * sw) / dw) & ~1;
+                const int sx = (int)(sxFp >> 16) & ~1;
+                sxFp += xStep * 2u;
                 drow[x * 2 + 0] = srow[sx * 2 + 0];
                 drow[x * 2 + 1] = srow[sx * 2 + 1];
                 drow[x * 2 + 2] = srow[sx * 2 + 2];
                 drow[x * 2 + 3] = srow[sx * 2 + 3];
             }
         }
+    }
+
+    bool ReadFrameSeqlock(uint8_t* dst, int dw, int dh) {
+        OpenShmIfNeeded();
+        if (!m_shm) return false;
+        const AerocamShmHeader* hdr = &m_shm->header;
+
+        for (int attempt = 0; attempt < 3; attempt++) {
+            uint64_t seq1 = __atomic_load_n(&hdr->frame_seq, __ATOMIC_ACQUIRE);
+            if ((seq1 & 1u) != 0) {
+                continue;
+            }
+            uint32_t magic = __atomic_load_n(&hdr->magic, __ATOMIC_RELAXED);
+            uint32_t version = __atomic_load_n(&hdr->version, __ATOMIC_RELAXED);
+            uint32_t streaming = __atomic_load_n(&hdr->is_streaming, __ATOMIC_RELAXED);
+            uint32_t slot = __atomic_load_n(&hdr->active_slot, __ATOMIC_RELAXED) & 1u;
+            int sw = (int)__atomic_load_n(&hdr->width, __ATOMIC_RELAXED);
+            int sh = (int)__atomic_load_n(&hdr->height, __ATOMIC_RELAXED);
+
+            if (magic != AEROCAM_SHM_MAGIC || version != AEROCAM_SHM_VERSION || streaming != 1u) {
+                return false;
+            }
+            if (!IsValidDims(sw, sh)) {
+                return false;
+            }
+
+            CopyScaleYUY2(m_shm->slots[slot], sw, sh, dst, dw, dh);
+
+            uint64_t seq2 = __atomic_load_n(&hdr->frame_seq, __ATOMIC_ACQUIRE);
+            if (seq1 == seq2) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static DWORD WINAPI PushThreadProc(LPVOID param) {
@@ -243,19 +289,36 @@ class AerocamPin : public IPin, public IAMStreamConfig, public IKsPropertySet, p
         REFERENCE_TIME rtStart = 0;
 
         while (InterlockedCompareExchange(&self->m_running, 0, 0) == 1) {
-            if (!self->m_inputPin || !self->m_allocator) {
+            IMemInputPin* inputPin = nullptr;
+            IMemAllocator* allocator = nullptr;
+            int w = 0, h = 0, fps = 30;
+
+            EnterCriticalSection(&self->m_cs);
+            inputPin = self->m_inputPin;
+            allocator = self->m_allocator;
+            w = self->m_width;
+            h = self->m_height;
+            fps = self->m_fps > 0 ? self->m_fps : 30;
+            if (inputPin) inputPin->AddRef();
+            if (allocator) allocator->AddRef();
+            LeaveCriticalSection(&self->m_cs);
+
+            if (!inputPin || !allocator || !IsValidDims(w, h)) {
+                if (inputPin) inputPin->Release();
+                if (allocator) allocator->Release();
                 Sleep(10);
                 QueryPerformanceCounter(&nextTick);
                 continue;
             }
 
-            int activeFps = self->m_fps > 0 ? self->m_fps : 30;
-            REFERENCE_TIME frameDuration = 10000000LL / activeFps;
-            LONGLONG stepTicks = freq.QuadPart / activeFps;
+            REFERENCE_TIME frameDuration = 10000000LL / fps;
+            LONGLONG stepTicks = freq.QuadPart / fps;
 
             IMediaSample* sample = nullptr;
-            HRESULT hr = self->m_allocator->GetBuffer(&sample, nullptr, nullptr, 0);
+            HRESULT hr = allocator->GetBuffer(&sample, nullptr, nullptr, 0);
             if (FAILED(hr) || !sample) {
+                inputPin->Release();
+                allocator->Release();
                 Sleep(2);
                 continue;
             }
@@ -263,27 +326,13 @@ class AerocamPin : public IPin, public IAMStreamConfig, public IKsPropertySet, p
             BYTE* pBuf = nullptr;
             sample->GetPointer(&pBuf);
             long bufSize = sample->GetSize();
-            long needed = (long)self->m_width * (long)self->m_height * 2L;
+            size_t neededSz = (size_t)w * (size_t)h * 2u;
+            long needed = (long)neededSz;
 
-            if (pBuf && bufSize >= needed) {
-                self->OpenShmIfNeeded();
-                bool live = false;
-                if (self->m_shm &&
-                    self->m_shm->header.magic == AEROCAM_SHM_MAGIC &&
-                    self->m_shm->header.version == AEROCAM_SHM_VERSION &&
-                    self->m_shm->header.is_streaming == 1 &&
-                    self->m_shm->header.width > 0 &&
-                    self->m_shm->header.height > 0) {
-                    uint32_t slot = self->m_shm->header.active_slot & 1u;
-                    int sw = (int)self->m_shm->header.width;
-                    int sh = (int)self->m_shm->header.height;
-                    if (sw <= (int)AEROCAM_MAX_WIDTH && sh <= (int)AEROCAM_MAX_HEIGHT) {
-                        CopyScaleYUY2(self->m_shm->slots[slot], sw, sh, pBuf, self->m_width, self->m_height);
-                        live = true;
-                    }
-                }
+            if (pBuf && neededSz <= (size_t)AEROCAM_MAX_FRAME_BYTES && bufSize >= needed) {
+                bool live = self->ReadFrameSeqlock(pBuf, w, h);
                 if (!live) {
-                    self->FillStandbyFrame(pBuf, self->m_width, self->m_height);
+                    self->FillStandbyFrame(pBuf, w, h);
                 }
                 sample->SetActualDataLength(needed);
                 REFERENCE_TIME rtEnd = rtStart + frameDuration;
@@ -291,9 +340,11 @@ class AerocamPin : public IPin, public IAMStreamConfig, public IKsPropertySet, p
                 sample->SetSyncPoint(TRUE);
                 rtStart = rtEnd;
 
-                self->m_inputPin->Receive(sample);
+                inputPin->Receive(sample);
             }
             sample->Release();
+            inputPin->Release();
+            allocator->Release();
 
             nextTick.QuadPart += stepTicks;
             LARGE_INTEGER now{};
@@ -367,7 +418,12 @@ public:
 
         AM_MEDIA_TYPE useMt{};
         if (pmt && pmt->majortype == MEDIATYPE_Video && pmt->subtype == MEDIASUBTYPE_YUY2 &&
-            pmt->formattype == FORMAT_VideoInfo && pmt->pbFormat) {
+            pmt->formattype == FORMAT_VideoInfo && pmt->pbFormat && pmt->cbFormat >= sizeof(VIDEOINFOHEADER)) {
+            VIDEOINFOHEADER* checkVih = (VIDEOINFOHEADER*)pmt->pbFormat;
+            if (!IsValidDims(checkVih->bmiHeader.biWidth, abs(checkVih->bmiHeader.biHeight))) {
+                LeaveCriticalSection(&m_cs);
+                return VFW_E_INVALIDMEDIATYPE;
+            }
             CopyMediaTypeData(&useMt, pmt);
         } else {
             CopyMediaTypeData(&useMt, &m_mt);
@@ -423,9 +479,21 @@ public:
 
     HRESULT STDMETHODCALLTYPE ReceiveConnection(IPin*, const AM_MEDIA_TYPE*) override { return E_UNEXPECTED; }
     HRESULT STDMETHODCALLTYPE Disconnect() override {
+        IMemAllocator* allocToDecommit = nullptr;
         EnterCriticalSection(&m_cs);
+        allocToDecommit = m_allocator;
+        if (allocToDecommit) allocToDecommit->AddRef();
+        LeaveCriticalSection(&m_cs);
+
+        // Stop thread and decommit outside m_cs to avoid deadlock with PushThreadProc
+        if (allocToDecommit) {
+            allocToDecommit->Decommit();
+            allocToDecommit->Release();
+        }
         StopStreaming();
-        if (m_allocator) { m_allocator->Decommit(); m_allocator->Release(); m_allocator = nullptr; }
+
+        EnterCriticalSection(&m_cs);
+        if (m_allocator) { m_allocator->Release(); m_allocator = nullptr; }
         if (m_inputPin) { m_inputPin->Release(); m_inputPin = nullptr; }
         if (m_connected) { m_connected->Release(); m_connected = nullptr; }
         LeaveCriticalSection(&m_cs);
@@ -464,7 +532,15 @@ public:
     }
     HRESULT STDMETHODCALLTYPE QueryAccept(const AM_MEDIA_TYPE* pmt) override {
         if (!pmt) return E_POINTER;
-        if (pmt->majortype == MEDIATYPE_Video && pmt->subtype == MEDIASUBTYPE_YUY2) return S_OK;
+        if (pmt->majortype == MEDIATYPE_Video && pmt->subtype == MEDIASUBTYPE_YUY2) {
+            if (pmt->formattype == FORMAT_VideoInfo && pmt->pbFormat && pmt->cbFormat >= sizeof(VIDEOINFOHEADER)) {
+                VIDEOINFOHEADER* vih = (VIDEOINFOHEADER*)pmt->pbFormat;
+                if (!IsValidDims(vih->bmiHeader.biWidth, abs(vih->bmiHeader.biHeight))) {
+                    return S_FALSE;
+                }
+            }
+            return S_OK;
+        }
         return S_FALSE;
     }
     HRESULT STDMETHODCALLTYPE EnumMediaTypes(IEnumMediaTypes** ppEnum) override {
@@ -482,14 +558,22 @@ public:
     HRESULT STDMETHODCALLTYPE SetFormat(AM_MEDIA_TYPE* pmt) override {
         if (!pmt) return E_POINTER;
         if (pmt->majortype != MEDIATYPE_Video || pmt->subtype != MEDIASUBTYPE_YUY2) return VFW_E_INVALIDMEDIATYPE;
+        if (pmt->formattype != FORMAT_VideoInfo || !pmt->pbFormat || pmt->cbFormat < sizeof(VIDEOINFOHEADER)) {
+            return VFW_E_INVALIDMEDIATYPE;
+        }
+        VIDEOINFOHEADER* checkVih = (VIDEOINFOHEADER*)pmt->pbFormat;
+        int newW = checkVih->bmiHeader.biWidth;
+        int newH = abs(checkVih->bmiHeader.biHeight);
+        if (!IsValidDims(newW, newH)) {
+            return VFW_E_INVALIDMEDIATYPE;
+        }
+        EnterCriticalSection(&m_cs);
         FreeMediaTypeData(&m_mt);
         CopyMediaTypeData(&m_mt, pmt);
-        if (m_mt.formattype == FORMAT_VideoInfo && m_mt.pbFormat) {
-            VIDEOINFOHEADER* vih = (VIDEOINFOHEADER*)m_mt.pbFormat;
-            m_width = vih->bmiHeader.biWidth;
-            m_height = abs(vih->bmiHeader.biHeight);
-            m_fps = vih->AvgTimePerFrame > 0 ? (int)(10000000LL / vih->AvgTimePerFrame) : 30;
-        }
+        m_width = newW;
+        m_height = newH;
+        m_fps = checkVih->AvgTimePerFrame > 0 ? (int)(10000000LL / checkVih->AvgTimePerFrame) : 30;
+        LeaveCriticalSection(&m_cs);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetFormat(AM_MEDIA_TYPE** ppmt) override {

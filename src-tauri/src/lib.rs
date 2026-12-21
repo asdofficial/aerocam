@@ -8,17 +8,26 @@ mod vcam_shm;
 
 use std::fs;
 use std::sync::{Arc, Mutex};
-use tauri::State;
+use tauri::{Manager, State};
+use tokio::sync::watch;
 
 use config::{get_data_dir, get_version, load_config, save_config, AerocamConfig};
 use network::{list_lan_interfaces, NetworkInterfaceInfo};
-use server::{start_servers, AppServerState, SignalingState};
+use server::{start_servers, AppServerState, FrameWorker, SignalingState};
 use vcam_shm::VcamShm;
 
 struct DesktopState {
     ipc_port: Mutex<u16>,
     https_port: u16,
+    pairing_token: String,
     vcam_shm: Arc<VcamShm>,
+    shutdown_tx: watch::Sender<bool>,
+}
+
+fn generate_pairing_token() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| format!("Failed to generate pairing token: {}", e))?;
+    Ok(bytes.iter().map(|b| format!("{:02x}", b)).collect())
 }
 
 #[tauri::command]
@@ -28,6 +37,7 @@ fn get_app_info(state: State<DesktopState>) -> serde_json::Value {
         "version": get_version(),
         "ipc_port": ipc_port,
         "https_port": state.https_port,
+        "pairing_token": state.pairing_token,
         "vcam_registered": system::is_vcam_registered()
     })
 }
@@ -78,10 +88,16 @@ fn set_hud_mode(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn install_update(app: tauri::AppHandle, download_url: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || system::download_and_launch_update(&app, download_url))
-        .await
-        .map_err(|e| e.to_string())?
+async fn install_update(
+    app: tauri::AppHandle,
+    download_url: String,
+    expected_sha256: Option<String>,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        system::download_and_launch_update(&app, download_url, expected_sha256)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -95,7 +111,8 @@ async fn get_usb_status(state: State<'_, DesktopState>) -> Result<usb::UsbStatus
 #[tauri::command]
 async fn connect_android_usb(state: State<'_, DesktopState>) -> Result<String, String> {
     let port = state.https_port;
-    tokio::task::spawn_blocking(move || usb::connect_android_usb(port))
+    let token = state.pairing_token.clone();
+    tokio::task::spawn_blocking(move || usb::connect_android_usb(port, &token))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -118,32 +135,69 @@ pub fn run() {
     let ifaces = list_lan_interfaces();
     let ips: Vec<String> = ifaces.iter().map(|i| i.ip.clone()).collect();
 
-    let tls_paths = tls::ensure_tls_cert(&data_dir, &ips).expect("failed to generate TLS cert");
-    let cert_pem = fs::read_to_string(&tls_paths.cert_path).unwrap_or_default();
+    let pairing_token = match generate_pairing_token() {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("Fatal: {}", e);
+            return;
+        }
+    };
+
+    let tls_paths = match tls::ensure_tls_cert(&data_dir, &ips) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("Fatal TLS init error: {}", e);
+            return;
+        }
+    };
+    let cert_pem = match fs::read_to_string(&tls_paths.cert_path) {
+        Ok(pem) => pem,
+        Err(e) => {
+            eprintln!("Warning: could not read cert PEM: {}", e);
+            String::new()
+        }
+    };
 
     let vcam_shm = Arc::new(VcamShm::new());
+    let frame_worker = FrameWorker::spawn(vcam_shm.clone());
     let server_state = Arc::new(AppServerState {
         signaling: Mutex::new(SignalingState::default()),
         vcam_shm: vcam_shm.clone(),
+        frame_worker,
         cert_pem,
         version: get_version(),
+        pairing_token: pairing_token.clone(),
     });
 
-    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-    let ipc_port = rt
-        .block_on(start_servers(
-            https_port,
-            tls_paths.cert_path,
-            tls_paths.key_path,
-            server_state,
-        ))
-        .expect("failed to start servers");
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let rt = match tokio::runtime::Runtime::new() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Fatal Tokio runtime error: {}", e);
+            return;
+        }
+    };
+    let ipc_port = match rt.block_on(start_servers(
+        https_port,
+        tls_paths.cert_path,
+        tls_paths.key_path,
+        server_state,
+        shutdown_rx,
+    )) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("Fatal server startup error: {}", e);
+            return;
+        }
+    };
 
-    tauri::Builder::default()
+    let app = match tauri::Builder::default()
         .manage(DesktopState {
             ipc_port: Mutex::new(ipc_port),
             https_port,
+            pairing_token,
             vcam_shm,
+            shutdown_tx,
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
@@ -161,6 +215,21 @@ pub fn run() {
             connect_android_usb,
             install_adb_tool,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+    {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("Fatal Tauri build error: {}", e);
+            return;
+        }
+    };
+
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(state) = handle.try_state::<DesktopState>() {
+                let _ = state.shutdown_tx.send(true);
+                state.vcam_shm.set_streaming(false);
+            }
+        }
+    });
 }
