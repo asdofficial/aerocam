@@ -1,5 +1,7 @@
 import React from "react";
 import { useAerocamEngine } from "./hooks/useAerocamEngine";
+import { useUpdater } from "./hooks/useUpdater";
+import { UpdateButton } from "./components/UpdateButton";
 import { QrOnboardingView } from "./components/QrOnboardingView";
 import { LayoutSwitcherModal } from "./components/LayoutSwitcherModal";
 import { ContinuityMinimalLayout } from "./components/layouts/ContinuityMinimalLayout";
@@ -10,6 +12,30 @@ import { GlassAuroraLayout } from "./components/layouts/GlassAuroraLayout";
 
 export function App() {
   const engine = useAerocamEngine();
+  const updater = useUpdater(engine.appInfo.version);
+
+  const updateButton = (
+    <UpdateButton
+      status={updater.status}
+      currentVersion={updater.currentVersion}
+      latestVersion={updater.latestVersion}
+      errorMsg={updater.errorMsg}
+      onCheck={() => updater.checkForUpdate(false)}
+      onInstall={updater.installUpdate}
+    />
+  );
+
+  const compactUpdateButton = (
+    <UpdateButton
+      compact
+      status={updater.status}
+      currentVersion={updater.currentVersion}
+      latestVersion={updater.latestVersion}
+      errorMsg={updater.errorMsg}
+      onCheck={() => updater.checkForUpdate(false)}
+      onInstall={updater.installUpdate}
+    />
+  );
 
   const renderActiveLayout = () => {
     if (!engine.telemetry.connected && !engine.showQrModal && engine.config.ui_preset !== "bento") {
@@ -25,6 +51,7 @@ export function App() {
           onRegisterVcam={engine.registerVcam}
           onFixFirewall={engine.fixFirewall}
           onToggleTestSignal={engine.toggleTestSignal}
+          updateSlot={updateButton}
         />
       );
     }
@@ -44,6 +71,7 @@ export function App() {
             onOpenQr={() => engine.setShowQrModal(true)}
             onOpenLayouts={() => engine.setShowPresetModal(true)}
             onRegisterVcam={engine.registerVcam}
+            updateSlot={updateButton}
           />
         );
       case "hud":
@@ -55,6 +83,7 @@ export function App() {
             updateField={engine.updateField}
             onOpenQr={() => engine.setShowQrModal(true)}
             onOpenLayouts={() => engine.setShowPresetModal(true)}
+            updateSlot={compactUpdateButton}
           />
         );
       case "bento":
@@ -71,6 +100,7 @@ export function App() {
             onOpenQr={() => engine.setShowQrModal(true)}
             onOpenLayouts={() => engine.setShowPresetModal(true)}
             onRegisterVcam={engine.registerVcam}
+            updateSlot={updateButton}
           />
         );
       case "aurora":
@@ -83,6 +113,7 @@ export function App() {
             updateField={engine.updateField}
             onOpenQr={() => engine.setShowQrModal(true)}
             onOpenLayouts={() => engine.setShowPresetModal(true)}
+            updateSlot={updateButton}
           />
         );
       case "hybrid":
@@ -98,6 +129,7 @@ export function App() {
             onOpenQr={() => engine.setShowQrModal(true)}
             onOpenLayouts={() => engine.setShowPresetModal(true)}
             onRegisterVcam={engine.registerVcam}
+            updateSlot={updateButton}
           />
         );
     }
@@ -123,6 +155,7 @@ export function App() {
             onRegisterVcam={engine.registerVcam}
             onFixFirewall={engine.fixFirewall}
             onToggleTestSignal={engine.toggleTestSignal}
+            updateSlot={updateButton}
             onClose={() => engine.setShowQrModal(false)}
           />
         </div>

@@ -76,6 +76,13 @@ fn set_hud_mode(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
     system::set_hud_window_mode(&app, enabled)
 }
 
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, download_url: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || system::download_and_launch_update(&app, download_url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[allow(deprecated)]
@@ -125,6 +132,7 @@ pub fn run() {
             unregister_vcam,
             fix_firewall,
             set_hud_mode,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

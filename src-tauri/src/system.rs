@@ -110,3 +110,53 @@ pub fn set_hud_window_mode(app: &tauri::AppHandle, enabled: bool) -> Result<(), 
     }
     Ok(())
 }
+
+pub fn download_and_launch_update(app: &tauri::AppHandle, url: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const ALLOWED_PREFIX: &str = "https://github.com/asdofficial/aerocam/releases/download/";
+
+    if !url.starts_with(ALLOWED_PREFIX) || !url.ends_with(".exe") {
+        return Err("Invalid update URL".to_string());
+    }
+
+    let dest = std::env::temp_dir().join("Aerocam_update_setup.exe");
+    let dest_str = dest.to_string_lossy().to_string();
+
+    let status = std::process::Command::new("C:\\Windows\\System32\\curl.exe")
+        .args(["-fsSL", "--retry", "2", "-o", &dest_str, &url])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("Failed to start curl: {}", e))?;
+
+    if !status.success() {
+        return Err("Download failed".to_string());
+    }
+
+    let meta = std::fs::metadata(&dest).map_err(|e| e.to_string())?;
+    if meta.len() < 1_000_000 {
+        return Err("Downloaded installer is incomplete".to_string());
+    }
+
+    let mut verb_w: Vec<u16> = "open".encode_utf16().collect();
+    verb_w.push(0);
+    let mut exe_w: Vec<u16> = dest_str.encode_utf16().collect();
+    exe_w.push(0);
+
+    let ret = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb_w.as_ptr(),
+            exe_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (ret as isize) <= 32 {
+        return Err(format!("Failed to launch installer (code {})", ret as isize));
+    }
+
+    app.exit(0);
+    Ok(())
+}

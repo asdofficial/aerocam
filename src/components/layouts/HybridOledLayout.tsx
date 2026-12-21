@@ -14,6 +14,7 @@ interface Props {
   onOpenQr: () => void;
   onOpenLayouts: () => void;
   onRegisterVcam: () => void;
+  updateSlot?: React.ReactNode;
 }
 
 export const HybridOledLayout: React.FC<Props> = ({
@@ -26,6 +27,7 @@ export const HybridOledLayout: React.FC<Props> = ({
   onOpenQr,
   onOpenLayouts,
   onRegisterVcam,
+  updateSlot,
 }) => {
   const [tab, setTab] = useState<"camera" | "audio" | "connect">("camera");
 
@@ -46,13 +48,16 @@ export const HybridOledLayout: React.FC<Props> = ({
           </span>
         </div>
 
-        <button
-          onClick={onOpenLayouts}
-          className="absolute top-3.5 right-3.5 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-xs text-slate-200 hover:border-sky-400/50 cursor-pointer transition"
-        >
-          <LayoutGrid className="w-3.5 h-3.5 text-[#38BDF8]" />
-          <span>UI Style</span>
-        </button>
+        <div className="absolute top-3.5 right-3.5 flex items-center gap-2">
+          {updateSlot}
+          <button
+            onClick={onOpenLayouts}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-xs text-slate-200 hover:border-sky-400/50 cursor-pointer transition"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <span>UI Style</span>
+          </button>
+        </div>
       </div>
 
       {/* Right 280px translucent inspector */}

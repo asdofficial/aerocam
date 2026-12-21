@@ -13,6 +13,7 @@ interface Props {
   onRegisterVcam: () => void;
   onFixFirewall: () => void;
   onToggleTestSignal: () => void;
+  updateSlot?: React.ReactNode;
   onClose?: () => void;
 }
 
@@ -27,6 +28,7 @@ export const QrOnboardingView: React.FC<Props> = ({
   onRegisterVcam,
   onFixFirewall,
   onToggleTestSignal,
+  updateSlot,
   onClose,
 }) => {
   return (
@@ -108,7 +110,10 @@ export const QrOnboardingView: React.FC<Props> = ({
         {/* Right: Output & System Readiness */}
         <div className="md:col-span-5 rounded-2xl bg-[#121318] border border-white/10 p-6 flex flex-col justify-between gap-4">
           <div className="space-y-3">
-            <h3 className="text-sm font-semibold text-white">Output &amp; System</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white">Output &amp; System</h3>
+              {updateSlot}
+            </div>
 
             <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-center justify-between">
               <div className="flex items-center gap-2.5">

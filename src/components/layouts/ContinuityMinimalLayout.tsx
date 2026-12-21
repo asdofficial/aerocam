@@ -16,6 +16,7 @@ interface LayoutProps {
   onOpenQr: () => void;
   onOpenLayouts: () => void;
   onRegisterVcam: () => void;
+  updateSlot?: React.ReactNode;
 }
 
 export const ContinuityMinimalLayout: React.FC<LayoutProps> = ({
@@ -25,6 +26,7 @@ export const ContinuityMinimalLayout: React.FC<LayoutProps> = ({
   updateField,
   onOpenQr,
   onOpenLayouts,
+  updateSlot,
 }) => {
   return (
     <div className="relative w-full h-full bg-[#07080B] p-3 flex flex-col">
@@ -40,6 +42,8 @@ export const ContinuityMinimalLayout: React.FC<LayoutProps> = ({
             {config.resolution.toUpperCase()} · {telemetry.fps || config.fps}fps
           </span>
         </div>
+
+        <div className="absolute top-3.5 right-3.5">{updateSlot}</div>
 
         {/* Floating bottom pill toolbar (#01) */}
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#121318]/80 backdrop-blur-xl border border-white/15 shadow-2xl">

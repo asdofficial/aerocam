@@ -12,6 +12,7 @@ interface Props {
   updateField: <K extends keyof AerocamConfig>(key: K, value: AerocamConfig[K]) => void;
   onOpenQr: () => void;
   onOpenLayouts: () => void;
+  updateSlot?: React.ReactNode;
 }
 
 export const GlassAuroraLayout: React.FC<Props> = ({
@@ -22,6 +23,7 @@ export const GlassAuroraLayout: React.FC<Props> = ({
   updateField,
   onOpenQr,
   onOpenLayouts,
+  updateSlot,
 }) => {
   return (
     <div
@@ -113,8 +115,11 @@ export const GlassAuroraLayout: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="text-xs text-slate-400 font-mono">
-          {telemetry.fps || config.fps} FPS · {telemetry.deviceName}
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-400 font-mono">
+          <span>
+            {telemetry.fps || config.fps} FPS · {telemetry.deviceName}
+          </span>
+          {updateSlot}
         </div>
       </aside>
     </div>

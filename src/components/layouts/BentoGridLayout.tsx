@@ -16,6 +16,7 @@ interface Props {
   onOpenQr: () => void;
   onOpenLayouts: () => void;
   onRegisterVcam: () => void;
+  updateSlot?: React.ReactNode;
 }
 
 export const BentoGridLayout: React.FC<Props> = ({
@@ -29,6 +30,7 @@ export const BentoGridLayout: React.FC<Props> = ({
   onOpenQr,
   onOpenLayouts,
   onRegisterVcam,
+  updateSlot,
 }) => {
   return (
     <div className="w-full h-full bg-[#101114] p-4 flex flex-col gap-3 overflow-y-auto">
@@ -39,13 +41,16 @@ export const BentoGridLayout: React.FC<Props> = ({
           <span className="font-semibold text-sm text-white">Aerocam</span>
           <span className={`w-2 h-2 rounded-full ${telemetry.connected ? "bg-emerald-400" : "bg-slate-500"}`} />
         </div>
-        <button
-          onClick={onOpenLayouts}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1A1C22] border border-white/10 text-xs text-slate-300 hover:text-white cursor-pointer"
-        >
-          <LayoutGrid className="w-3.5 h-3.5 text-sky-400" />
-          <span>Layouts</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {updateSlot}
+          <button
+            onClick={onOpenLayouts}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1A1C22] border border-white/10 text-xs text-slate-300 hover:text-white cursor-pointer"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-sky-400" />
+            <span>Layouts</span>
+          </button>
+        </div>
       </div>
 
       {/* Top row: Preview + Quick QR */}

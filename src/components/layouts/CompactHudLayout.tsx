@@ -11,6 +11,7 @@ interface Props {
   updateField: <K extends keyof AerocamConfig>(key: K, value: AerocamConfig[K]) => void;
   onOpenQr: () => void;
   onOpenLayouts: () => void;
+  updateSlot?: React.ReactNode;
 }
 
 export const CompactHudLayout: React.FC<Props> = ({
@@ -20,6 +21,7 @@ export const CompactHudLayout: React.FC<Props> = ({
   updateField,
   onOpenQr,
   onOpenLayouts,
+  updateSlot,
 }) => {
   return (
     <div className="w-full h-full bg-[#0C0D10] p-2.5 flex flex-col gap-2">
@@ -29,8 +31,11 @@ export const CompactHudLayout: React.FC<Props> = ({
           <span className={`w-2 h-2 rounded-full ${telemetry.connected ? "bg-emerald-400" : "bg-slate-500"}`} />
           <span>Aerocam HUD</span>
         </div>
-        <div className="text-[11px] text-slate-400">
-          {config.resolution.toUpperCase()} · {telemetry.fps || config.fps}fps
+        <div className="flex items-center gap-2 text-[11px] text-slate-400">
+          <span>
+            {config.resolution.toUpperCase()} · {telemetry.fps || config.fps}fps
+          </span>
+          {updateSlot}
         </div>
       </div>
 
