@@ -1,7 +1,8 @@
 use axum::{
+    body::Bytes,
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Query, State,
+        DefaultBodyLimit, Query, State,
     },
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{Html, IntoResponse, Json},
@@ -14,17 +15,24 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use tokio::sync::watch;
 use tower_http::cors::CorsLayer;
 
-use crate::vcam_shm::VcamShm;
+use crate::vcam_shm::{VcamShm, AEROCAM_MAX_HEIGHT, AEROCAM_MAX_WIDTH};
 
 const ALLOWED_ORIGINS: &[&str] = &[
     "tauri://localhost",
     "https://tauri.localhost",
     "http://localhost:1420",
 ];
+
+pub const MAX_ICE_QUEUE: usize = 128;
+pub const MAX_ICE_PER_SEC: u32 = 64;
+pub const MAX_ICE_JSON_BYTES: usize = 4096;
+const MAX_SIGNALING_BODY_BYTES: usize = 64 * 1024;
+const WS_AUTH_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SdpPayload {
@@ -39,6 +47,40 @@ pub struct IcePayload {
     pub candidate: serde_json::Value,
 }
 
+#[derive(Debug)]
+struct RateBucket {
+    window_start: Instant,
+    count: u32,
+}
+
+impl Default for RateBucket {
+    fn default() -> Self {
+        Self {
+            window_start: Instant::now(),
+            count: 0,
+        }
+    }
+}
+
+impl RateBucket {
+    fn check_and_increment(&mut self, now: Instant, limit: u32) -> bool {
+        if now.duration_since(self.window_start) >= Duration::from_secs(1) {
+            self.window_start = now;
+            self.count = 0;
+        }
+        if self.count >= limit {
+            return false;
+        }
+        self.count += 1;
+        true
+    }
+
+    fn reset(&mut self) {
+        self.window_start = Instant::now();
+        self.count = 0;
+    }
+}
+
 #[derive(Default)]
 pub struct SignalingState {
     pub active_session_id: String,
@@ -46,18 +88,84 @@ pub struct SignalingState {
     pub pending_answer: Option<SdpPayload>,
     pub phone_ice: VecDeque<serde_json::Value>,
     pub desktop_ice: VecDeque<serde_json::Value>,
+    phone_ice_rate: RateBucket,
+    desktop_ice_rate: RateBucket,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum IcePushResult {
+    Accepted,
+    SessionMismatch,
+    CandidateTooLarge,
+    QueueFull,
+    RateLimited,
+}
+
+impl SignalingState {
+    pub fn push_phone_ice(&mut self, session_id: &str, candidate: serde_json::Value) -> IcePushResult {
+        self.push_ice_inner(true, session_id, candidate, Instant::now())
+    }
+
+    pub fn push_desktop_ice(&mut self, session_id: &str, candidate: serde_json::Value) -> IcePushResult {
+        self.push_ice_inner(false, session_id, candidate, Instant::now())
+    }
+
+    fn push_ice_inner(
+        &mut self,
+        is_phone: bool,
+        session_id: &str,
+        candidate: serde_json::Value,
+        now: Instant,
+    ) -> IcePushResult {
+        if session_id.is_empty() || session_id != self.active_session_id {
+            return IcePushResult::SessionMismatch;
+        }
+        let serialized_len = serde_json::to_vec(&candidate)
+            .map(|v| v.len())
+            .unwrap_or(usize::MAX);
+        if serialized_len > MAX_ICE_JSON_BYTES {
+            return IcePushResult::CandidateTooLarge;
+        }
+        let (bucket, queue) = if is_phone {
+            (&mut self.phone_ice_rate, &mut self.phone_ice)
+        } else {
+            (&mut self.desktop_ice_rate, &mut self.desktop_ice)
+        };
+        if !bucket.check_and_increment(now, MAX_ICE_PER_SEC) {
+            return IcePushResult::RateLimited;
+        }
+        if queue.len() >= MAX_ICE_QUEUE {
+            return IcePushResult::QueueFull;
+        }
+        queue.push_back(candidate);
+        IcePushResult::Accepted
+    }
+
+    pub fn reset_for_session(&mut self, session_id: String, offer: SdpPayload) {
+        let is_new = self.active_session_id != session_id;
+        self.active_session_id = session_id;
+        self.pending_offer = Some(offer);
+        self.pending_answer = None;
+        if is_new {
+            self.phone_ice.clear();
+            self.desktop_ice.clear();
+            self.phone_ice_rate.reset();
+            self.desktop_ice_rate.reset();
+        }
+    }
 }
 
 struct FrameJob {
     width: u32,
     height: u32,
     fps: u32,
-    rgba: Vec<u8>,
+    rgba: Bytes,
 }
 
 type FrameQueue = Arc<(Mutex<(Option<FrameJob>, bool)>, Condvar)>;
 
 /// Single-slot overwrite queue so slow YUY2 conversion never blocks Tokio workers.
+/// Holds zero-copy `Bytes` slices directly from the WebSocket payload.
 pub struct FrameWorker {
     slot: FrameQueue,
 }
@@ -94,7 +202,7 @@ impl FrameWorker {
         Self { slot }
     }
 
-    pub fn submit(&self, width: u32, height: u32, fps: u32, rgba: Vec<u8>) {
+    pub fn submit(&self, width: u32, height: u32, fps: u32, rgba: Bytes) {
         let (lock, cv) = &*self.slot;
         if let Ok(mut guard) = lock.lock() {
             if !guard.1 {
@@ -137,12 +245,13 @@ pub struct AppServerState {
 #[derive(Deserialize)]
 struct PollQuery {
     session: Option<String>,
-    token: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct TokenQuery {
-    token: Option<String>,
+struct WsAuthMessage {
+    #[serde(rename = "type")]
+    msg_type: String,
+    token: String,
 }
 
 pub fn verify_token(expected: &str, provided: Option<&str>) -> bool {
@@ -157,7 +266,7 @@ pub fn verify_token(expected: &str, provided: Option<&str>) -> bool {
 
 pub fn is_allowed_origin(origin: Option<&str>) -> bool {
     match origin {
-        None => true,
+        None => false,
         Some(o) => ALLOWED_ORIGINS.contains(&o),
     }
 }
@@ -168,9 +277,34 @@ fn extract_header_token(headers: &HeaderMap) -> Option<&str> {
         .and_then(|v| v.to_str().ok())
 }
 
-fn is_authorized(state: &AppServerState, headers: &HeaderMap, query_token: Option<&str>) -> bool {
-    let candidate = extract_header_token(headers).or(query_token);
-    verify_token(&state.pairing_token, candidate)
+fn is_header_authorized(state: &AppServerState, headers: &HeaderMap) -> bool {
+    verify_token(&state.pairing_token, extract_header_token(headers))
+}
+
+fn check_ipc_origin(headers: &HeaderMap) -> bool {
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    is_allowed_origin(origin)
+}
+
+fn parse_frame_packet(data: Bytes) -> Option<(u32, u32, u32, Bytes)> {
+    if data.len() <= 16 {
+        return None;
+    }
+    let width = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+    let height = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
+    let fps = u32::from_le_bytes([data[8], data[9], data[10], data[11]]);
+
+    let w = width as usize;
+    let h = height as usize;
+    if w == 0 || h == 0 || (w & 1) != 0 || w > AEROCAM_MAX_WIDTH || h > AEROCAM_MAX_HEIGHT {
+        return None;
+    }
+    let needed = w.checked_mul(h)?.checked_mul(4)?;
+    let payload = data.slice(16..);
+    if payload.len() < needed {
+        return None;
+    }
+    Some((width, height, fps, payload))
 }
 
 async fn mobile_index() -> Html<&'static str> {
@@ -193,7 +327,7 @@ async fn mobile_ca_cert(State(state): State<Arc<AppServerState>>) -> impl IntoRe
 async fn api_health(State(state): State<Arc<AppServerState>>) -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "ok": true,
-        "app": "Aerocam",
+        "app": "AeroCam",
         "version": state.version
     }))
 }
@@ -201,24 +335,23 @@ async fn api_health(State(state): State<Arc<AppServerState>>) -> Json<serde_json
 async fn phone_offer(
     State(state): State<Arc<AppServerState>>,
     headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
     Json(payload): Json<SdpPayload>,
 ) -> impl IntoResponse {
-    if !is_authorized(&state, &headers, q.token.as_deref()) {
-        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "ok": false, "error": "unauthorized" })));
+    if !is_header_authorized(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "ok": false, "error": "unauthorized" })),
+        );
     }
     if payload.session_id.trim().is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "ok": false, "error": "missing session_id" })));
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": "missing session_id" })),
+        );
     }
     if let Ok(mut sig) = state.signaling.lock() {
-        let is_new_session = sig.active_session_id != payload.session_id;
-        sig.active_session_id = payload.session_id.clone();
-        sig.pending_offer = Some(payload);
-        sig.pending_answer = None;
-        if is_new_session {
-            sig.phone_ice.clear();
-            sig.desktop_ice.clear();
-        }
+        let sid = payload.session_id.clone();
+        sig.reset_for_session(sid, payload);
     }
     (StatusCode::OK, Json(serde_json::json!({ "ok": true })))
 }
@@ -228,12 +361,18 @@ async fn phone_poll(
     headers: HeaderMap,
     Query(q): Query<PollQuery>,
 ) -> impl IntoResponse {
-    if !is_authorized(&state, &headers, q.token.as_deref()) {
-        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "unauthorized" })));
+    if !is_header_authorized(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "unauthorized" })),
+        );
     }
     let req_session = q.session.as_deref().unwrap_or("").trim();
     if req_session.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "missing session" })));
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "missing session" })),
+        );
     }
 
     let mut answer: Option<SdpPayload> = None;
@@ -258,27 +397,49 @@ async fn phone_poll(
 async fn phone_ice(
     State(state): State<Arc<AppServerState>>,
     headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
     Json(payload): Json<IcePayload>,
 ) -> impl IntoResponse {
-    if !is_authorized(&state, &headers, q.token.as_deref()) {
-        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "ok": false, "error": "unauthorized" })));
+    if !is_header_authorized(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "ok": false, "error": "unauthorized" })),
+        );
     }
-    if let Ok(mut sig) = state.signaling.lock() {
-        if !payload.session_id.is_empty() && payload.session_id == sig.active_session_id {
-            sig.phone_ice.push_back(payload.candidate);
+    let result = if let Ok(mut sig) = state.signaling.lock() {
+        sig.push_phone_ice(&payload.session_id, payload.candidate)
+    } else {
+        IcePushResult::SessionMismatch
+    };
+    match result {
+        IcePushResult::Accepted | IcePushResult::SessionMismatch => {
+            (StatusCode::OK, Json(serde_json::json!({ "ok": true })))
         }
+        IcePushResult::CandidateTooLarge => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({ "ok": false, "error": "candidate too large" })),
+        ),
+        IcePushResult::QueueFull | IcePushResult::RateLimited => (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({ "ok": false, "error": "rate limited" })),
+        ),
     }
-    (StatusCode::OK, Json(serde_json::json!({ "ok": true })))
 }
 
 async fn ipc_poll(
     State(state): State<Arc<AppServerState>>,
     headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
 ) -> impl IntoResponse {
-    if !is_authorized(&state, &headers, q.token.as_deref()) {
-        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "unauthorized" })));
+    if !check_ipc_origin(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "forbidden origin" })),
+        );
+    }
+    if !is_header_authorized(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "unauthorized" })),
+        );
     }
     let mut offer: Option<SdpPayload> = None;
     let mut ice: Vec<serde_json::Value> = Vec::new();
@@ -300,10 +461,12 @@ async fn ipc_poll(
 async fn ipc_answer(
     State(state): State<Arc<AppServerState>>,
     headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
     Json(payload): Json<SdpPayload>,
 ) -> StatusCode {
-    if !is_authorized(&state, &headers, q.token.as_deref()) {
+    if !check_ipc_origin(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
+    if !is_header_authorized(&state, &headers) {
         return StatusCode::UNAUTHORIZED;
     }
     if let Ok(mut sig) = state.signaling.lock() {
@@ -317,46 +480,71 @@ async fn ipc_answer(
 async fn ipc_ice(
     State(state): State<Arc<AppServerState>>,
     headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
     Json(payload): Json<IcePayload>,
 ) -> StatusCode {
-    if !is_authorized(&state, &headers, q.token.as_deref()) {
+    if !check_ipc_origin(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
+    if !is_header_authorized(&state, &headers) {
         return StatusCode::UNAUTHORIZED;
     }
-    if let Ok(mut sig) = state.signaling.lock() {
-        if payload.session_id == sig.active_session_id {
-            sig.desktop_ice.push_back(payload.candidate);
-        }
+    let result = if let Ok(mut sig) = state.signaling.lock() {
+        sig.push_desktop_ice(&payload.session_id, payload.candidate)
+    } else {
+        IcePushResult::SessionMismatch
+    };
+    match result {
+        IcePushResult::Accepted | IcePushResult::SessionMismatch => StatusCode::OK,
+        IcePushResult::CandidateTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        IcePushResult::QueueFull | IcePushResult::RateLimited => StatusCode::TOO_MANY_REQUESTS,
     }
-    StatusCode::OK
 }
 
 async fn ipc_frames_ws(
     ws: WebSocketUpgrade,
     State(state): State<Arc<AppServerState>>,
     headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
 ) -> impl IntoResponse {
-    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-    if !is_allowed_origin(origin) {
+    if !check_ipc_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
-    }
-    if !is_authorized(&state, &headers, q.token.as_deref()) {
-        return StatusCode::UNAUTHORIZED.into_response();
     }
     ws.on_upgrade(move |socket| handle_frames_socket(socket, state))
         .into_response()
 }
 
+fn verify_ws_auth_payload(expected_token: &str, text: &str) -> bool {
+    if let Ok(parsed) = serde_json::from_str::<WsAuthMessage>(text) {
+        return parsed.msg_type == "auth" && verify_token(expected_token, Some(&parsed.token));
+    }
+    false
+}
+
 async fn handle_frames_socket(mut socket: WebSocket, state: Arc<AppServerState>) {
+    // First-frame authentication with short timeout (no token in WS URL)
+    let authed = match tokio::time::timeout(WS_AUTH_TIMEOUT, socket.recv()).await {
+        Ok(Some(Ok(Message::Text(txt)))) => verify_ws_auth_payload(&state.pairing_token, txt.as_str()),
+        _ => false,
+    };
+
+    if !authed {
+        let _ = socket
+            .send(Message::Text(r#"{"type":"auth_err"}"#.into()))
+            .await;
+        return;
+    }
+
+    if socket
+        .send(Message::Text(r#"{"type":"auth_ok"}"#.into()))
+        .await
+        .is_err()
+    {
+        return;
+    }
+
     while let Some(Ok(msg)) = socket.recv().await {
         if let Message::Binary(data) = msg {
-            // Header: [u32 width, u32 height, u32 fps, u32 reserved] = 16 bytes
-            if data.len() > 16 {
-                let width = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
-                let height = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
-                let fps = u32::from_le_bytes([data[8], data[9], data[10], data[11]]);
-                state.frame_worker.submit(width, height, fps, data[16..].to_vec());
+            if let Some((width, height, fps, payload)) = parse_frame_packet(data) {
+                state.frame_worker.submit(width, height, fps, payload);
             }
         }
     }
@@ -377,13 +565,18 @@ fn build_cors_layer() -> CorsLayer {
         ])
 }
 
+pub struct StartedServers {
+    pub ipc_port: u16,
+    pub https_error: Option<String>,
+}
+
 pub async fn start_servers(
     https_port: u16,
     cert_path: PathBuf,
     key_path: PathBuf,
     state: Arc<AppServerState>,
     mut shutdown_rx: watch::Receiver<bool>,
-) -> Result<u16, String> {
+) -> Result<StartedServers, String> {
     // 1. Bind Localhost IPC first so we know exact port
     let ipc_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -395,6 +588,7 @@ pub async fn start_servers(
         .route("/ipc/answer", post(ipc_answer))
         .route("/ipc/ice", post(ipc_ice))
         .route("/ipc/frames", get(ipc_frames_ws))
+        .layer(DefaultBodyLimit::max(MAX_SIGNALING_BODY_BYTES))
         .layer(build_cors_layer())
         .with_state(state.clone());
 
@@ -407,7 +601,7 @@ pub async fn start_servers(
             .await;
     });
 
-    // 2. Start Mobile HTTPS server on 0.0.0.0:https_port
+    // 2. Pre-bind Mobile HTTPS server on 0.0.0.0:https_port so bind errors surface to UI
     let tls_config = RustlsConfig::from_pem_file(cert_path, key_path)
         .await
         .map_err(|e| format!("TLS config error: {}", e))?;
@@ -419,23 +613,43 @@ pub async fn start_servers(
         .route("/api/phone/offer", post(phone_offer))
         .route("/api/phone/poll", get(phone_poll))
         .route("/api/phone/ice", post(phone_ice))
+        .layer(DefaultBodyLimit::max(MAX_SIGNALING_BODY_BYTES))
         .with_state(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], https_port));
-    let handle = axum_server::Handle::new();
-    let handle_bg = handle.clone();
-    tokio::spawn(async move {
-        let _ = shutdown_rx.changed().await;
-        handle_bg.graceful_shutdown(Some(std::time::Duration::from_secs(2)));
-    });
-    tokio::spawn(async move {
-        let _ = axum_server::bind_rustls(addr, tls_config)
-            .handle(handle)
-            .serve(mobile_app.into_make_service())
-            .await;
-    });
+    let https_error = match std::net::TcpListener::bind(addr) {
+        Ok(std_listener) => {
+            let handle = axum_server::Handle::new();
+            let handle_bg = handle.clone();
+            tokio::spawn(async move {
+                let _ = shutdown_rx.changed().await;
+                handle_bg.graceful_shutdown(Some(Duration::from_secs(2)));
+            });
+            tokio::spawn(async move {
+                if let Err(e) = axum_server::from_tcp_rustls(std_listener, tls_config)
+                    .handle(handle)
+                    .serve(mobile_app.into_make_service())
+                    .await
+                {
+                    eprintln!("HTTPS server error on port {}: {}", https_port, e);
+                }
+            });
+            None
+        }
+        Err(e) => {
+            let msg = format!(
+                "Port HTTPS {} gagal dibuka ({}). Tutup aplikasi lain yang memakai port tersebut lalu mulai ulang AeroCam.",
+                https_port, e
+            );
+            eprintln!("{}", msg);
+            Some(msg)
+        }
+    };
 
-    Ok(ipc_port)
+    Ok(StartedServers {
+        ipc_port,
+        https_error,
+    })
 }
 
 #[cfg(test)]
@@ -452,12 +666,108 @@ mod tests {
     }
 
     #[test]
-    fn origin_allowlist_blocks_foreign_sites() {
-        assert!(is_allowed_origin(None));
+    fn origin_allowlist_requires_known_origin_and_blocks_missing() {
+        assert!(!is_allowed_origin(None));
         assert!(is_allowed_origin(Some("tauri://localhost")));
         assert!(is_allowed_origin(Some("https://tauri.localhost")));
         assert!(is_allowed_origin(Some("http://localhost:1420")));
         assert!(!is_allowed_origin(Some("https://evil.example")));
         assert!(!is_allowed_origin(Some("http://127.0.0.1:9999")));
+    }
+
+    #[test]
+    fn ws_first_frame_auth_validates_json_token() {
+        assert!(verify_ws_auth_payload(
+            "secret99",
+            r#"{"type":"auth","token":"secret99"}"#
+        ));
+        assert!(!verify_ws_auth_payload(
+            "secret99",
+            r#"{"type":"auth","token":"wrong"}"#
+        ));
+        assert!(!verify_ws_auth_payload(
+            "secret99",
+            r#"{"type":"other","token":"secret99"}"#
+        ));
+        assert!(!verify_ws_auth_payload("secret99", "secret99"));
+    }
+
+    #[test]
+    fn ice_queue_enforces_size_rate_limit_and_resets_on_new_session() {
+        let mut sig = SignalingState::default();
+        sig.reset_for_session(
+            "s1".to_string(),
+            SdpPayload {
+                session_id: "s1".to_string(),
+                sdp: "v=0".to_string(),
+                device_name: None,
+            },
+        );
+
+        // Oversized candidate rejected
+        let huge = serde_json::json!({ "candidate": "x".repeat(MAX_ICE_JSON_BYTES + 10) });
+        assert_eq!(
+            sig.push_phone_ice("s1", huge),
+            IcePushResult::CandidateTooLarge
+        );
+
+        // Rate limit enforced at MAX_ICE_PER_SEC
+        let now = Instant::now();
+        for _ in 0..MAX_ICE_PER_SEC {
+            assert_eq!(
+                sig.push_ice_inner(true, "s1", serde_json::json!({"c": 1}), now),
+                IcePushResult::Accepted
+            );
+        }
+        assert_eq!(
+            sig.push_ice_inner(true, "s1", serde_json::json!({"c": 2}), now),
+            IcePushResult::RateLimited
+        );
+
+        // Next second allows more until MAX_ICE_QUEUE
+        let later = now + Duration::from_secs(2);
+        for _ in 0..(MAX_ICE_QUEUE - MAX_ICE_PER_SEC as usize) {
+            assert_eq!(
+                sig.push_ice_inner(true, "s1", serde_json::json!({"c": 3}), later),
+                IcePushResult::Accepted
+            );
+        }
+        let even_later = later + Duration::from_secs(2);
+        assert_eq!(
+            sig.push_ice_inner(true, "s1", serde_json::json!({"c": 4}), even_later),
+            IcePushResult::QueueFull
+        );
+
+        // New session resets queues & buckets
+        sig.reset_for_session(
+            "s2".to_string(),
+            SdpPayload {
+                session_id: "s2".to_string(),
+                sdp: "v=0".to_string(),
+                device_name: None,
+            },
+        );
+        assert!(sig.phone_ice.is_empty());
+        assert_eq!(
+            sig.push_phone_ice("s2", serde_json::json!({"c": 5})),
+            IcePushResult::Accepted
+        );
+    }
+
+    #[test]
+    fn parse_frame_packet_slices_bytes_without_copy() {
+        let mut raw = Vec::with_capacity(16 + 8);
+        raw.extend_from_slice(&2u32.to_le_bytes());
+        raw.extend_from_slice(&1u32.to_le_bytes());
+        raw.extend_from_slice(&30u32.to_le_bytes());
+        raw.extend_from_slice(&0u32.to_le_bytes());
+        raw.extend_from_slice(&[1, 2, 3, 255, 4, 5, 6, 255]);
+
+        let bytes = Bytes::from(raw);
+        let base_ptr = bytes.as_ptr();
+        let (w, h, fps, payload) = parse_frame_packet(bytes).expect("valid packet");
+        assert_eq!((w, h, fps), (2, 1, 30));
+        assert_eq!(payload.len(), 8);
+        assert_eq!(payload.as_ptr(), unsafe { base_ptr.add(16) });
     }
 }

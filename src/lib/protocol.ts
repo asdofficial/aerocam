@@ -4,7 +4,11 @@ export const FRAME_HEADER_BYTES = 16;
 
 export function buildConnectUrl(ip: string, port: number, token: string): string {
   const base = `https://${ip}:${port}`;
-  return token ? `${base}/?token=${encodeURIComponent(token)}` : base;
+  return token ? `${base}/#token=${encodeURIComponent(token)}` : base;
+}
+
+export function buildDisplayConnectUrl(ip: string, port: number): string {
+  return `https://${ip}:${port}`;
 }
 
 export function normalizeQualityChange<K extends keyof AerocamConfig>(

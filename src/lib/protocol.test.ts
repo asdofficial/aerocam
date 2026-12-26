@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { AerocamConfig } from "../types";
 import {
   buildConnectUrl,
+  buildDisplayConnectUrl,
   encodeFramePacket,
   FRAME_HEADER_BYTES,
   normalizeQualityChange,
 } from "./protocol";
 
 const baseConfig: AerocamConfig = {
-  ui_preset: "hybrid",
+  ui_preset: "full",
   resolution: "1080p",
   fps: 60,
   port: 8443,
@@ -27,11 +28,12 @@ const baseConfig: AerocamConfig = {
 };
 
 describe("protocol helpers", () => {
-  it("builds pairing URL with encoded token", () => {
-    expect(buildConnectUrl("192.168.1.10", 8443, "abc123")).toBe(
-      "https://192.168.1.10:8443/?token=abc123"
-    );
+  it("builds pairing URL with fragment #token= instead of query string", () => {
+    const url = buildConnectUrl("192.168.1.10", 8443, "abc123");
+    expect(url).toBe("https://192.168.1.10:8443/#token=abc123");
+    expect(url).not.toContain("?token=");
     expect(buildConnectUrl("172.20.10.2", 8443, "")).toBe("https://172.20.10.2:8443");
+    expect(buildDisplayConnectUrl("192.168.1.10", 8443)).toBe("https://192.168.1.10:8443");
   });
 
   it("caps 4K frame rate to 30 fps", () => {

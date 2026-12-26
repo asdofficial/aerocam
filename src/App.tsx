@@ -1,182 +1,92 @@
 import { useAerocamEngine } from "./hooks/useAerocamEngine";
 import { useUpdater } from "./hooks/useUpdater";
+import { useTheme } from "./hooks/useTheme";
+import { TitleBar } from "./components/TitleBar";
 import { UpdateButton } from "./components/UpdateButton";
 import { QrOnboardingView } from "./components/QrOnboardingView";
-import { LayoutSwitcherModal } from "./components/LayoutSwitcherModal";
-import { ContinuityMinimalLayout } from "./components/layouts/ContinuityMinimalLayout";
-import { CompactHudLayout } from "./components/layouts/CompactHudLayout";
-import { BentoGridLayout } from "./components/layouts/BentoGridLayout";
-import { HybridOledLayout } from "./components/layouts/HybridOledLayout";
-import { GlassAuroraLayout } from "./components/layouts/GlassAuroraLayout";
+import { WorkspaceView } from "./components/WorkspaceView";
 
 export function App() {
   const engine = useAerocamEngine();
   const updater = useUpdater(engine.appInfo.version);
+  const { theme, toggleTheme } = useTheme();
 
-  const updateButton = (
+  const updateSlot = (
     <UpdateButton
       status={updater.status}
       currentVersion={updater.currentVersion}
       latestVersion={updater.latestVersion}
+      hasSha256Sidecar={updater.hasSha256Sidecar}
+      preparedInfo={updater.preparedInfo}
       errorMsg={updater.errorMsg}
-      onCheck={() => updater.checkForUpdate(false)}
-      onInstall={updater.installUpdate}
+      onCheck={() => void updater.checkForUpdate(false)}
+      onInstall={() => void updater.installUpdate()}
+      onConfirmUnsigned={() => void updater.confirmUnsignedInstall()}
+      onCancelUnsigned={updater.cancelUnsignedInstall}
     />
   );
 
-  const compactUpdateButton = (
-    <UpdateButton
-      compact
-      status={updater.status}
-      currentVersion={updater.currentVersion}
-      latestVersion={updater.latestVersion}
-      errorMsg={updater.errorMsg}
-      onCheck={() => updater.checkForUpdate(false)}
-      onInstall={updater.installUpdate}
-    />
-  );
+  return (
+    <main className="w-screen h-screen flex flex-col overflow-hidden bg-[var(--ac-bg)] text-[var(--ac-text)]">
+      <video ref={engine.videoRef} className="hidden" playsInline muted />
+      <audio ref={engine.audioRef} className="hidden" />
 
-  const renderActiveLayout = () => {
-    if (!engine.telemetry.connected && !engine.showQrModal && engine.config.ui_preset !== "bento") {
-      return (
+      <TitleBar
+        telemetry={engine.telemetry}
+        preset={engine.config.ui_preset}
+        alwaysOnTop={engine.config.always_on_top}
+        theme={theme}
+        onTogglePreset={() =>
+          engine.setUiPreset(engine.config.ui_preset === "full" ? "compact" : "full")
+        }
+        onTogglePin={() =>
+          engine.updateField("always_on_top", !engine.config.always_on_top)
+        }
+        onToggleTheme={toggleTheme}
+        onOpenQr={() => engine.setShowQrModal(true)}
+        updateSlot={updateSlot}
+      />
+
+      <WorkspaceView
+        canvasRef={engine.canvasRef}
+        config={engine.config}
+        telemetry={engine.telemetry}
+        audioLevel={engine.audioLevel}
+        audioOutputs={engine.audioOutputs}
+        vcamRegistered={engine.appInfo.vcam_registered}
+        torchEnabled={engine.torchEnabled}
+        blackoutEnabled={engine.blackoutEnabled}
+        lastError={engine.lastError}
+        onClearError={engine.clearError}
+        updateField={engine.updateField}
+        onResetOptics={engine.resetOpticalAdjustments}
+        onToggleTorch={engine.toggleRemoteTorch}
+        onToggleBlackout={engine.toggleRemoteBlackout}
+        onToggleTestSignal={engine.toggleTestSignal}
+        onRegisterVcam={() => void engine.registerVcam()}
+        onFixFirewall={() => void engine.fixFirewall()}
+        onOpenQr={() => engine.setShowQrModal(true)}
+        onExpandPanel={() => engine.setUiPreset("full")}
+      />
+
+      {engine.showQrModal && (
         <QrOnboardingView
           qrDataUrl={engine.qrDataUrl}
-          connectUrl={engine.connectUrl}
+          displayConnectUrl={engine.displayConnectUrl}
           interfaces={engine.interfaces}
           selectedIp={engine.selectedIp}
           onSelectIp={engine.setSelectedIp}
-          config={engine.config}
           appInfo={engine.appInfo}
-          onRegisterVcam={engine.registerVcam}
-          onFixFirewall={engine.fixFirewall}
+          onRegisterVcam={() => void engine.registerVcam()}
+          onFixFirewall={() => void engine.fixFirewall()}
           onToggleTestSignal={engine.toggleTestSignal}
           usbStatus={engine.usbStatus}
           usbBusy={engine.usbBusy}
           usbMessage={engine.usbMessage}
-          onRefreshUsb={engine.refreshUsb}
-          onConnectAndroidUsb={engine.connectAndroidUsb}
-          onInstallAdb={engine.installAdbTool}
-          updateSlot={updateButton}
-        />
-      );
-    }
-
-    switch (engine.config.ui_preset) {
-      case "continuity":
-        return (
-          <ContinuityMinimalLayout
-            canvasRef={engine.canvasRef}
-            config={engine.config}
-            telemetry={engine.telemetry}
-            audioLevel={engine.audioLevel}
-            qrDataUrl={engine.qrDataUrl}
-            connectUrl={engine.connectUrl}
-            vcamRegistered={engine.appInfo.vcam_registered}
-            updateField={engine.updateField}
-            onOpenQr={() => engine.setShowQrModal(true)}
-            onOpenLayouts={() => engine.setShowPresetModal(true)}
-            onRegisterVcam={engine.registerVcam}
-            updateSlot={updateButton}
-          />
-        );
-      case "hud":
-        return (
-          <CompactHudLayout
-            canvasRef={engine.canvasRef}
-            config={engine.config}
-            telemetry={engine.telemetry}
-            updateField={engine.updateField}
-            onOpenQr={() => engine.setShowQrModal(true)}
-            onOpenLayouts={() => engine.setShowPresetModal(true)}
-            updateSlot={compactUpdateButton}
-          />
-        );
-      case "bento":
-        return (
-          <BentoGridLayout
-            canvasRef={engine.canvasRef}
-            config={engine.config}
-            telemetry={engine.telemetry}
-            audioLevel={engine.audioLevel}
-            qrDataUrl={engine.qrDataUrl}
-            connectUrl={engine.connectUrl}
-            vcamRegistered={engine.appInfo.vcam_registered}
-            updateField={engine.updateField}
-            onOpenQr={() => engine.setShowQrModal(true)}
-            onOpenLayouts={() => engine.setShowPresetModal(true)}
-            onRegisterVcam={engine.registerVcam}
-            updateSlot={updateButton}
-          />
-        );
-      case "aurora":
-        return (
-          <GlassAuroraLayout
-            canvasRef={engine.canvasRef}
-            config={engine.config}
-            telemetry={engine.telemetry}
-            audioLevel={engine.audioLevel}
-            updateField={engine.updateField}
-            onOpenQr={() => engine.setShowQrModal(true)}
-            onOpenLayouts={() => engine.setShowPresetModal(true)}
-            updateSlot={updateButton}
-          />
-        );
-      case "hybrid":
-      default:
-        return (
-          <HybridOledLayout
-            canvasRef={engine.canvasRef}
-            config={engine.config}
-            telemetry={engine.telemetry}
-            audioLevel={engine.audioLevel}
-            vcamRegistered={engine.appInfo.vcam_registered}
-            updateField={engine.updateField}
-            onOpenQr={() => engine.setShowQrModal(true)}
-            onOpenLayouts={() => engine.setShowPresetModal(true)}
-            onRegisterVcam={engine.registerVcam}
-            updateSlot={updateButton}
-          />
-        );
-    }
-  };
-
-  return (
-    <main className="w-screen h-screen overflow-hidden bg-[#0A0A0C]">
-      <video ref={engine.videoRef} className="hidden" playsInline muted />
-      <audio ref={engine.audioRef} className="hidden" />
-
-      {renderActiveLayout()}
-
-      {engine.showQrModal && (
-        <div className="fixed inset-0 z-40">
-          <QrOnboardingView
-            qrDataUrl={engine.qrDataUrl}
-            connectUrl={engine.connectUrl}
-            interfaces={engine.interfaces}
-            selectedIp={engine.selectedIp}
-            onSelectIp={engine.setSelectedIp}
-            config={engine.config}
-            appInfo={engine.appInfo}
-            onRegisterVcam={engine.registerVcam}
-            onFixFirewall={engine.fixFirewall}
-            onToggleTestSignal={engine.toggleTestSignal}
-            usbStatus={engine.usbStatus}
-            usbBusy={engine.usbBusy}
-            usbMessage={engine.usbMessage}
-            onRefreshUsb={engine.refreshUsb}
-            onConnectAndroidUsb={engine.connectAndroidUsb}
-            onInstallAdb={engine.installAdbTool}
-            updateSlot={updateButton}
-            onClose={() => engine.setShowQrModal(false)}
-          />
-        </div>
-      )}
-
-      {engine.showPresetModal && (
-        <LayoutSwitcherModal
-          current={engine.config.ui_preset}
-          onSelect={engine.setUiPreset}
-          onClose={() => engine.setShowPresetModal(false)}
+          onRefreshUsb={() => void engine.refreshUsb()}
+          onConnectAndroidUsb={() => void engine.connectAndroidUsb()}
+          onInstallAdb={() => void engine.installAdbTool()}
+          onClose={() => engine.setShowQrModal(false)}
         />
       )}
     </main>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import QRCode from "qrcode";
 import type {
   AerocamConfig,
@@ -11,12 +12,14 @@ import type {
 } from "../types";
 import {
   buildConnectUrl,
+  buildDisplayConnectUrl,
   encodeFramePacket,
   normalizeQualityChange,
 } from "../lib/protocol";
+import pkg from "../../package.json";
 
 const DEFAULT_CONFIG: AerocamConfig = {
-  ui_preset: "hybrid",
+  ui_preset: "full",
   resolution: "1080p",
   fps: 60,
   port: 8443,
@@ -38,12 +41,36 @@ type SinkCapableAudio = HTMLAudioElement & {
   setSinkId?: (id: string) => Promise<void>;
 };
 
+export function computeCanvasFilter(cfg: AerocamConfig): string {
+  let bright = 100 + cfg.exposure;
+  let cont = 100 + cfg.contrast;
+  let sat = 100 + cfg.saturation;
+
+  if (cfg.color_preset === "mono") {
+    sat = 0;
+  } else if (cfg.color_preset === "vivid") {
+    sat += 35;
+    cont += 6;
+  } else if (cfg.color_preset === "studio") {
+    bright += 5;
+    cont += 12;
+    sat -= 8;
+  }
+
+  bright = Math.max(20, bright);
+  cont = Math.max(20, cont);
+  sat = Math.max(0, sat);
+  return `brightness(${bright}%) contrast(${cont}%) saturate(${sat}%)`;
+}
+
 export function useAerocamEngine() {
   const [config, setConfig] = useState<AerocamConfig>(DEFAULT_CONFIG);
   const [appInfo, setAppInfo] = useState<AppInfo>({
-    version: "1.0.5",
+    version: pkg.version,
     ipc_port: 0,
     https_port: 8443,
+    https_ready: true,
+    https_error: null,
     pairing_token: "",
     vcam_registered: false,
   });
@@ -53,7 +80,6 @@ export function useAerocamEngine() {
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
-  const [showPresetModal, setShowPresetModal] = useState<boolean>(false);
   const [torchEnabled, setTorchEnabled] = useState<boolean>(false);
   const [blackoutEnabled, setBlackoutEnabled] = useState<boolean>(false);
   const [lastError, setLastError] = useState<string>("");
@@ -69,12 +95,12 @@ export function useAerocamEngine() {
 
   const [telemetry, setTelemetry] = useState<TelemetryStats>({
     connected: false,
-    deviceName: "No Device",
+    deviceName: "Belum tersambung",
     width: 1920,
     height: 1080,
     fps: 0,
-    latencyMs: 0,
-    bitrateMbps: 0,
+    latencyMs: null,
+    bitrateMbps: null,
     battery: null,
     sourceMode: "none",
   });
@@ -85,6 +111,7 @@ export function useAerocamEngine() {
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const wsAuthedRef = useRef<boolean>(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioRafRef = useRef<number>(0);
   const sessionIdRef = useRef<string>("");
@@ -94,6 +121,8 @@ export function useAerocamEngine() {
   useEffect(() => {
     configRef.current = config;
   }, [config]);
+
+  const clearError = useCallback(() => setLastError(""), []);
 
   const cleanupAudioAnalyser = useCallback(() => {
     if (audioRafRef.current) {
@@ -115,13 +144,23 @@ export function useAerocamEngine() {
     try {
       await el.setSinkId(sinkId || "default");
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       console.warn("Failed to set audio output sink:", err);
+      setLastError(`Gagal mengganti output audio: ${msg}`);
     }
   }, []);
 
   useEffect(() => {
-    applyAudioSink(config.audio_sink_id);
+    void applyAudioSink(config.audio_sink_id);
   }, [config.audio_sink_id, applyAudioSink]);
+
+  useEffect(() => {
+    getCurrentWindow()
+      .setAlwaysOnTop(config.always_on_top)
+      .catch((err) => {
+        console.warn("Failed to apply always_on_top:", err);
+      });
+  }, [config.always_on_top]);
 
   const saveConfig = useCallback((next: AerocamConfig) => {
     setConfig(next);
@@ -135,10 +174,12 @@ export function useAerocamEngine() {
     if (dc && dc.readyState === "open") {
       try {
         dc.send(JSON.stringify(payload));
+        return true;
       } catch (err) {
         console.warn("DataChannel send failed:", err);
       }
     }
+    return false;
   }, []);
 
   const updateField = useCallback(
@@ -155,10 +196,26 @@ export function useAerocamEngine() {
     [saveConfig, sendDataChannelCommand]
   );
 
+  const resetOpticalAdjustments = useCallback(() => {
+    const next: AerocamConfig = {
+      ...configRef.current,
+      exposure: 0,
+      contrast: 0,
+      saturation: 0,
+      zoom: 1.0,
+      color_preset: "natural",
+    };
+    saveConfig(next);
+  }, [saveConfig]);
+
   const toggleRemoteTorch = useCallback(() => {
     setTorchEnabled((prev) => {
       const next = !prev;
-      sendDataChannelCommand({ type: "set_torch", enabled: next });
+      const sent = sendDataChannelCommand({ type: "set_torch", enabled: next });
+      if (!sent) {
+        setLastError("Flash hanya bisa diatur saat kamera HP tersambung.");
+        return prev;
+      }
       return next;
     });
   }, [sendDataChannelCommand]);
@@ -166,17 +223,21 @@ export function useAerocamEngine() {
   const toggleRemoteBlackout = useCallback(() => {
     setBlackoutEnabled((prev) => {
       const next = !prev;
-      sendDataChannelCommand({ type: "set_blackout", enabled: next });
+      const sent = sendDataChannelCommand({ type: "set_blackout", enabled: next });
+      if (!sent) {
+        setLastError("Mode redup layar hanya bisa diatur saat kamera HP tersambung.");
+        return prev;
+      }
       return next;
     });
   }, [sendDataChannelCommand]);
 
   const setUiPreset = useCallback(
     (preset: UiPreset) => {
-      const isHud = preset === "hud";
+      const isCompact = preset === "compact";
       updateField("ui_preset", preset);
-      invoke("set_hud_mode", { enabled: isHud }).catch((err) => {
-        console.warn("Failed to set HUD mode:", err);
+      invoke("set_hud_mode", { enabled: isCompact }).catch((err) => {
+        console.warn("Failed to set compact mode:", err);
       });
     },
     [updateField]
@@ -193,10 +254,14 @@ export function useAerocamEngine() {
       setInterfaces(ifaces);
       if (ifaces.length > 0) setSelectedIp(ifaces[0].ip);
       setConfig(cfg);
-      setLastError("");
-      if (cfg.ui_preset === "hud") {
+      if (!info.https_ready && info.https_error) {
+        setLastError(info.https_error);
+      } else {
+        setLastError("");
+      }
+      if (cfg.ui_preset === "compact") {
         invoke("set_hud_mode", { enabled: true }).catch((err) => {
-          console.warn("Failed to restore HUD mode:", err);
+          console.warn("Failed to restore compact mode:", err);
         });
       }
     } catch (err) {
@@ -207,7 +272,7 @@ export function useAerocamEngine() {
   }, []);
 
   useEffect(() => {
-    refreshSystem();
+    void refreshSystem();
     navigator.mediaDevices
       ?.enumerateDevices()
       .then((devs) => setAudioOutputs(devs.filter((d) => d.kind === "audiooutput")))
@@ -216,29 +281,32 @@ export function useAerocamEngine() {
       });
   }, [refreshSystem]);
 
-  // Generate QR Code with pairing token whenever selectedIp, port, or token changes
+  // Generate QR Code with #token= fragment (never expose raw token in display URL)
   const connectUrl = buildConnectUrl(selectedIp, appInfo.https_port, appInfo.pairing_token);
+  const displayConnectUrl = buildDisplayConnectUrl(selectedIp, appInfo.https_port);
+
   useEffect(() => {
+    if (!appInfo.https_ready || !appInfo.pairing_token) {
+      setQrDataUrl("");
+      return;
+    }
     QRCode.toDataURL(connectUrl, {
       width: 240,
       margin: 2,
-      color: { dark: "#0A0A0C", light: "#FFFFFF" },
+      color: { dark: "#0E1014", light: "#FFFFFF" },
     })
       .then(setQrDataUrl)
       .catch((err) => {
         console.warn("QR generation failed:", err);
       });
-  }, [connectUrl]);
+  }, [connectUrl, appInfo.https_ready, appInfo.pairing_token]);
 
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey) return;
-      if (e.key === "1") setUiPreset("continuity");
-      else if (e.key === "2") setUiPreset("hud");
-      else if (e.key === "3") setUiPreset("bento");
-      else if (e.key === "4") setUiPreset("hybrid");
-      else if (e.key === "5") setUiPreset("aurora");
+      if (e.key === "1") setUiPreset("full");
+      else if (e.key === "2") setUiPreset("compact");
       else if (e.key.toLowerCase() === "m") updateField("mic_enabled", !configRef.current.mic_enabled);
       else if (e.key.toLowerCase() === "f") updateField("mirror", !configRef.current.mirror);
       else if (e.key.toLowerCase() === "g") updateField("guides", !configRef.current.guides);
@@ -248,7 +316,7 @@ export function useAerocamEngine() {
     return () => window.removeEventListener("keydown", onKey);
   }, [setUiPreset, updateField]);
 
-  // WebSocket frame bridge (with exponential backoff reconnect) + IPC signaling poll
+  // WebSocket frame bridge (first-frame auth, no ?token= in URL) + IPC signaling poll
   useEffect(() => {
     if (!appInfo.ipc_port || !appInfo.pairing_token) return;
     const ipcBase = `http://127.0.0.1:${appInfo.ipc_port}`;
@@ -264,19 +332,39 @@ export function useAerocamEngine() {
 
     const openFrameSocket = () => {
       if (disposed) return;
-      const ws = new WebSocket(
-        `ws://127.0.0.1:${appInfo.ipc_port}/ipc/frames?token=${encodeURIComponent(token)}`
-      );
+      wsAuthedRef.current = false;
+      const ws = new WebSocket(`ws://127.0.0.1:${appInfo.ipc_port}/ipc/frames`);
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
 
       ws.onopen = () => {
         wsRetryDelay = 500;
+        try {
+          ws.send(JSON.stringify({ type: "auth", token }));
+        } catch (err) {
+          console.warn("WS auth frame send failed:", err);
+        }
+      };
+      ws.onmessage = (ev) => {
+        if (typeof ev.data === "string") {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === "auth_ok") {
+              wsAuthedRef.current = true;
+            } else if (msg.type === "auth_err") {
+              wsAuthedRef.current = false;
+              ws.close();
+            }
+          } catch {
+            // ignore non-JSON control text
+          }
+        }
       };
       ws.onerror = (ev) => {
         console.warn("Frame WebSocket error:", ev);
       };
       ws.onclose = () => {
+        wsAuthedRef.current = false;
         if (disposed) return;
         wsRetryTimer = window.setTimeout(() => {
           wsRetryDelay = Math.min(4000, wsRetryDelay * 2);
@@ -288,7 +376,7 @@ export function useAerocamEngine() {
 
     const pendingRemoteIce: RTCIceCandidateInit[] = [];
     let statsTimer = 0;
-    let lastBytesReceived = 0;
+    let lastBytesReceived: number | null = null;
     let lastStatsTs = 0;
 
     const waitIceGather = (peer: RTCPeerConnection, timeoutMs = 450) =>
@@ -313,17 +401,19 @@ export function useAerocamEngine() {
 
     const startStatsPolling = (peer: RTCPeerConnection) => {
       if (statsTimer) clearInterval(statsTimer);
-      lastBytesReceived = 0;
+      lastBytesReceived = null;
       lastStatsTs = performance.now();
       statsTimer = window.setInterval(async () => {
         if (pcRef.current !== peer) return;
         try {
           const stats = await peer.getStats();
-          let rttMs = 0;
-          let bytes = 0;
+          let rttMs: number | null = null;
+          let bytes: number | null = null;
           stats.forEach((report) => {
             if (report.type === "inbound-rtp" && report.kind === "video") {
-              bytes += Number(report.bytesReceived || 0);
+              if (typeof report.bytesReceived === "number") {
+                bytes = (bytes ?? 0) + report.bytesReceived;
+              }
             } else if (
               report.type === "candidate-pair" &&
               report.state === "succeeded" &&
@@ -334,16 +424,18 @@ export function useAerocamEngine() {
           });
           const now = performance.now();
           const dtSec = Math.max(0.001, (now - lastStatsTs) / 1000);
-          const bitrateMbps =
-            lastBytesReceived > 0 && bytes >= lastBytesReceived
-              ? Number((((bytes - lastBytesReceived) * 8) / (dtSec * 1_000_000)).toFixed(1))
-              : 0;
-          lastBytesReceived = bytes;
+          let bitrateMbps: number | null = null;
+          if (bytes !== null && lastBytesReceived !== null && bytes >= lastBytesReceived) {
+            bitrateMbps = Number((((bytes - lastBytesReceived) * 8) / (dtSec * 1_000_000)).toFixed(1));
+          }
+          if (bytes !== null) {
+            lastBytesReceived = bytes;
+          }
           lastStatsTs = now;
           setTelemetry((prev) => ({
             ...prev,
-            latencyMs: rttMs || prev.latencyMs,
-            bitrateMbps: bitrateMbps || prev.bitrateMbps,
+            latencyMs: rttMs,
+            bitrateMbps,
           }));
         } catch (err) {
           console.warn("WebRTC stats poll failed:", err);
@@ -368,6 +460,12 @@ export function useAerocamEngine() {
         pcRef.current.onicecandidate = null;
         pcRef.current.close();
       }
+
+      setTelemetry((prev) => ({
+        ...prev,
+        latencyMs: null,
+        bitrateMbps: null,
+      }));
 
       const pc = new RTCPeerConnection({ iceServers: [] });
       pcRef.current = pc;
@@ -410,11 +508,14 @@ export function useAerocamEngine() {
           videoRef.current.play().catch((err) => {
             console.warn("Video play failed:", err);
           });
+          setShowQrModal(false);
           setTelemetry((prev) => ({
             ...prev,
             connected: true,
-            deviceName: offer.device_name || "Phone Camera",
+            deviceName: offer.device_name || "Kamera HP",
             sourceMode: "phone",
+            latencyMs: null,
+            bitrateMbps: null,
           }));
           invoke("set_vcam_streaming", { active: true }).catch((err) => {
             console.warn("set_vcam_streaming failed:", err);
@@ -423,7 +524,7 @@ export function useAerocamEngine() {
         }
         if (ev.track.kind === "audio" && audioRef.current) {
           audioRef.current.srcObject = stream;
-          applyAudioSink(configRef.current.audio_sink_id);
+          void applyAudioSink(configRef.current.audio_sink_id);
           audioRef.current.play().catch((err) => {
             console.warn("Audio play failed:", err);
           });
@@ -465,7 +566,20 @@ export function useAerocamEngine() {
       pc.onconnectionstatechange = () => {
         if (pcRef.current !== pc) return;
         if (pc.connectionState === "disconnected" || pc.connectionState === "failed") {
-          setTelemetry((prev) => ({ ...prev, connected: false, sourceMode: "none" }));
+          if (statsTimer) {
+            clearInterval(statsTimer);
+            statsTimer = 0;
+          }
+          setTelemetry((prev) => ({
+            ...prev,
+            connected: false,
+            deviceName: "Belum tersambung",
+            fps: 0,
+            latencyMs: null,
+            bitrateMbps: null,
+            battery: null,
+            sourceMode: "none",
+          }));
           setTorchEnabled(false);
           setBlackoutEnabled(false);
           cleanupAudioAnalyser();
@@ -532,6 +646,7 @@ export function useAerocamEngine() {
       if (statsTimer) clearInterval(statsTimer);
       if (wsRetryTimer) clearTimeout(wsRetryTimer);
       cleanupAudioAnalyser();
+      wsAuthedRef.current = false;
       wsRef.current?.close();
       wsRef.current = null;
       pcRef.current?.close();
@@ -539,8 +654,12 @@ export function useAerocamEngine() {
     };
   }, [appInfo.ipc_port, appInfo.pairing_token, applyAudioSink, cleanupAudioAnalyser]);
 
-  // Canvas render + Virtual Camera binary frame pump (aspect-preserving, zero-queue)
+  // P2: Canvas render + Virtual Camera binary frame pump.
+  // ONLY runs while actively streaming (phone or test signal) — zero idle 60Hz RAF burn when standby!
+  const isStreamingActive = telemetry.sourceMode !== "none";
   useEffect(() => {
+    if (!isStreamingActive) return;
+
     let rafId = 0;
     let vfcId = 0;
     let cancelled = false;
@@ -559,6 +678,9 @@ export function useAerocamEngine() {
       const video = videoRef.current;
       if (!canvas) return;
 
+      const hasVideo = Boolean(video && video.readyState >= 2 && video.videoWidth > 0);
+      if (!hasVideo && !testPatternActiveRef.current) return;
+
       const targetW = cfg.resolution === "4k" ? 3840 : cfg.resolution === "720p" ? 1280 : 1920;
       const targetH = cfg.resolution === "4k" ? 2160 : cfg.resolution === "720p" ? 720 : 1080;
 
@@ -570,22 +692,11 @@ export function useAerocamEngine() {
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       if (!ctx) return;
 
-      const hasVideo = video && video.readyState >= 2 && video.videoWidth > 0;
-      if (!hasVideo && !testPatternActiveRef.current) return;
-
-      ctx.fillStyle = "#0A0A0C";
+      ctx.fillStyle = "#0E1014";
       ctx.fillRect(0, 0, targetW, targetH);
 
       ctx.save();
-      const bright = 100 + cfg.exposure;
-      const cont = 100 + cfg.contrast;
-      const sat =
-        cfg.color_preset === "mono"
-          ? 0
-          : cfg.color_preset === "vivid"
-            ? 135 + cfg.saturation
-            : 100 + cfg.saturation;
-      ctx.filter = `brightness(${bright}%) contrast(${cont}%) saturate(${sat}%)`;
+      ctx.filter = computeCanvasFilter(cfg);
 
       ctx.translate(targetW / 2, targetH / 2);
       ctx.scale(cfg.mirror ? -cfg.zoom : cfg.zoom, cfg.zoom);
@@ -606,19 +717,20 @@ export function useAerocamEngine() {
         ctx.drawImage(video, -drawW / 2, -drawH / 2, drawW, drawH);
       } else {
         const grad = ctx.createLinearGradient(-targetW / 2, -targetH / 2, targetW / 2, targetH / 2);
-        grad.addColorStop(0, "#0f172a");
-        grad.addColorStop(1, "#020617");
+        grad.addColorStop(0, "#171A21");
+        grad.addColorStop(1, "#0B0D11");
         ctx.fillStyle = grad;
         ctx.fillRect(-targetW / 2, -targetH / 2, targetW, targetH);
-        ctx.fillStyle = "#38BDF8";
-        ctx.font = `bold ${Math.round(targetH * 0.05)}px Inter, sans-serif`;
+        ctx.fillStyle = "#F59E0B";
+        ctx.font = `700 ${Math.round(targetH * 0.045)}px Inter, sans-serif`;
         ctx.textAlign = "center";
-        ctx.fillText("AEROCAM TEST SIGNAL", 0, 0);
+        ctx.fillText("AEROCAM · SINYAL TES", 0, 0);
       }
       ctx.restore();
 
+      // Backpressure check BEFORE expensive getImageData readback
       const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN && ws.bufferedAmount === 0) {
+      if (ws && wsAuthedRef.current && ws.readyState === WebSocket.OPEN && ws.bufferedAmount === 0) {
         const img = ctx.getImageData(0, 0, targetW, targetH);
         pktBuf = encodeFramePacket(targetW, targetH, cfg.fps, img.data, pktBuf);
         ws.send(pktBuf);
@@ -639,7 +751,12 @@ export function useAerocamEngine() {
             requestVideoFrameCallback?: (cb: (now: number) => void) => number;
           })
         | null;
-      if (v && v.readyState >= 2 && typeof v.requestVideoFrameCallback === "function") {
+      if (
+        !testPatternActiveRef.current &&
+        v &&
+        v.readyState >= 2 &&
+        typeof v.requestVideoFrameCallback === "function"
+      ) {
         vfcId = v.requestVideoFrameCallback((now) => {
           drawAndSend(now);
           scheduleNext();
@@ -655,7 +772,7 @@ export function useAerocamEngine() {
     scheduleNext();
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
       const v = videoRef.current as
         | (HTMLVideoElement & {
             cancelVideoFrameCallback?: (id: number) => void;
@@ -665,7 +782,7 @@ export function useAerocamEngine() {
         v.cancelVideoFrameCallback(vfcId);
       }
     };
-  }, []);
+  }, [isStreamingActive]);
 
   const toggleTestSignal = useCallback(() => {
     const next = !testPatternActiveRef.current;
@@ -673,7 +790,11 @@ export function useAerocamEngine() {
     setTelemetry((prev) => ({
       ...prev,
       connected: next,
-      deviceName: next ? "Test Signal" : "No Device",
+      deviceName: next ? "Sinyal Tes" : "Belum tersambung",
+      fps: next ? prev.fps : 0,
+      latencyMs: null,
+      bitrateMbps: null,
+      battery: null,
       sourceMode: next ? "test" : "none",
     }));
     invoke("set_vcam_streaming", { active: next }).catch((err) => {
@@ -684,7 +805,7 @@ export function useAerocamEngine() {
   const registerVcam = useCallback(async () => {
     try {
       await invoke("register_vcam");
-      setTimeout(refreshSystem, 1200);
+      setTimeout(() => void refreshSystem(), 1200);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error("register_vcam failed:", err);
@@ -695,6 +816,7 @@ export function useAerocamEngine() {
   const fixFirewall = useCallback(async () => {
     try {
       await invoke("fix_firewall");
+      setLastError("");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error("fix_firewall failed:", err);
@@ -730,7 +852,7 @@ export function useAerocamEngine() {
 
   const installAdbTool = useCallback(async () => {
     setUsbBusy(true);
-    setUsbMessage("Downloading Android Platform-Tools...");
+    setUsbMessage("Mengunduh & memverifikasi SHA-256 Android Platform-Tools...");
     try {
       const msg = await invoke<string>("install_adb_tool");
       setUsbMessage(msg);
@@ -743,18 +865,20 @@ export function useAerocamEngine() {
   }, [refreshUsb]);
 
   useEffect(() => {
-    refreshUsb();
+    void refreshUsb();
   }, [refreshUsb]);
 
   return {
     config,
     updateField,
+    resetOpticalAdjustments,
     setUiPreset,
     appInfo,
     interfaces,
     selectedIp,
     setSelectedIp,
     connectUrl,
+    displayConnectUrl,
     qrDataUrl,
     telemetry,
     audioLevel,
@@ -764,8 +888,6 @@ export function useAerocamEngine() {
     audioRef,
     showQrModal,
     setShowQrModal,
-    showPresetModal,
-    setShowPresetModal,
     toggleTestSignal,
     registerVcam,
     fixFirewall,
@@ -780,5 +902,6 @@ export function useAerocamEngine() {
     toggleRemoteTorch,
     toggleRemoteBlackout,
     lastError,
+    clearError,
   };
 }

@@ -1,21 +1,54 @@
 <!doctype html>
-<html lang="en">
+<html lang="id">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Aerocam Mobile</title>
+  <title>AeroCam Mobile</title>
   <style>
     :root {
-      --bg: #000000;
-      --card: #111216;
-      --border: rgba(255,255,255,0.12);
-      --cyan: #38BDF8;
+      color-scheme: dark;
+      --bg: #0f1013;
+      --surface: rgba(24, 26, 31, 0.86);
+      --surface-solid: #181a1f;
+      --border: rgba(255, 255, 255, 0.11);
+      --accent: #F59E0B;
+      --accent-soft: rgba(245, 158, 11, 0.14);
+      --accent-ink: #171207;
       --green: #10B981;
       --red: #EF4444;
-      --text: #F8FAFC;
-      --muted: #94A3B8;
+      --text: #F4F5F7;
+      --muted: #9BA1AE;
+      --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) {
+        color-scheme: light;
+        --bg: #F6F7F9;
+        --surface: rgba(255, 255, 255, 0.88);
+        --surface-solid: #FFFFFF;
+        --border: rgba(15, 23, 42, 0.11);
+        --accent: #D97706;
+        --accent-soft: rgba(217, 119, 6, 0.12);
+        --accent-ink: #FFFFFF;
+        --text: #111318;
+        --muted: #5A6270;
+        --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+      }
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #F6F7F9;
+      --surface: rgba(255, 255, 255, 0.88);
+      --surface-solid: #FFFFFF;
+      --border: rgba(15, 23, 42, 0.11);
+      --accent: #D97706;
+      --accent-soft: rgba(217, 119, 6, 0.12);
+      --accent-ink: #FFFFFF;
+      --text: #111318;
+      --muted: #5A6270;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -31,63 +64,78 @@
     }
     .topbar {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 8px 4px 2px;
+      padding: 8px 2px 2px;
       flex-shrink: 0;
     }
-    .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-    .dot.live { background: var(--green); box-shadow: 0 0 10px var(--green); }
-    .dot.conn { background: var(--cyan); }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; letter-spacing: -0.01em; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); transition: background 150ms ease-out; }
+    .dot.live { background: var(--green); }
+    .dot.conn { background: var(--accent); }
+    .top-right { display: flex; align-items: center; gap: 6px; }
     .pill {
-      font-size: 12px; color: var(--muted); background: var(--card);
+      font-size: 12px; color: var(--muted); background: var(--surface);
       border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px;
+      backdrop-filter: blur(10px);
+    }
+    .theme-btn {
+      background: var(--surface); color: var(--muted);
+      border: 1px solid var(--border); border-radius: 999px;
+      padding: 4px 9px; font-size: 11px; font-weight: 600; cursor: pointer;
     }
     .main {
       display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 10px;
       padding-bottom: 8px;
     }
     .preview-wrap {
-      position: relative; flex: 1; min-height: 0; background: #07080a;
-      border-radius: 18px; overflow: hidden; border: 1px solid var(--border);
+      position: relative; flex: 1; min-height: 0; background: #090a0d;
+      border-radius: 16px; overflow: hidden; border: 1px solid var(--border);
+      box-shadow: var(--shadow);
       display: flex; align-items: center; justify-content: center;
     }
     video { width: 100%; height: 100%; object-fit: cover; }
     .hero-overlay {
-      position: absolute; inset: 0; background: rgba(0,0,0,0.78);
+      position: absolute; inset: 0; background: rgba(10, 11, 14, 0.82);
+      backdrop-filter: blur(8px);
       display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 12px; padding: 20px; text-align: center;
+      gap: 10px; padding: 20px; text-align: center; color: #F4F5F7;
     }
+    .hero-title { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+    .hero-desc { font-size: 13px; color: #A6ACB8; max-width: 280px; line-height: 1.45; }
     .error-banner {
       display: none; max-width: 300px; padding: 10px 12px; border-radius: 10px;
-      background: rgba(239,68,68,0.16); border: 1px solid rgba(239,68,68,0.45);
-      color: #FCA5A5; font-size: 12px; line-height: 1.4;
+      background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #FCA5A5; font-size: 12px; line-height: 1.45;
     }
     .error-banner.show { display: block; }
     .hero-btn {
-      background: var(--cyan); color: #041018; border: none; border-radius: 14px;
-      padding: 14px 24px; font-size: 15px; font-weight: 700; cursor: pointer;
+      background: var(--accent); color: var(--accent-ink); border: none; border-radius: 12px;
+      padding: 12px 22px; font-size: 14px; font-weight: 700; cursor: pointer;
+      transition: transform 140ms ease-out, opacity 140ms ease-out;
     }
+    .hero-btn:active { transform: scale(0.98); }
     .controls {
-      display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+      display: flex; flex-direction: column; gap: 7px; flex-shrink: 0;
     }
-    .row { display: flex; gap: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .row { display: flex; gap: 7px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .btn {
-      flex: 1; min-width: 64px; background: var(--card); color: var(--text);
-      border: 1px solid var(--border); border-radius: 12px;
-      padding: 10px 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+      flex: 1; min-width: 64px; background: var(--surface); color: var(--text);
+      border: 1px solid var(--border); border-radius: 11px;
+      padding: 9px 8px; font-size: 12px; font-weight: 600; cursor: pointer;
       white-space: nowrap; text-align: center;
+      transition: background 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
     }
-    .btn.active { border-color: var(--cyan); color: var(--cyan); background: rgba(56,189,248,0.12); }
+    .btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; }
     .blackout {
       position: fixed; inset: 0; background: #000000; z-index: 999;
       display: none; align-items: center; justify-content: center;
-      color: #52525b; font-size: 13px; user-select: none;
+      color: #6B7280; font-size: 13px; user-select: none;
     }
     .blackout.show { display: flex; }
 
     @media (orientation: landscape) and (max-height: 520px) {
       .main { flex-direction: row; align-items: stretch; }
-      .controls { width: 250px; justify-content: center; overflow-y: auto; }
+      .controls { width: 248px; justify-content: center; overflow-y: auto; }
     }
   </style>
 </head>
@@ -96,49 +144,52 @@
     <div class="topbar">
       <div class="brand">
         <span id="dot" class="dot"></span>
-        <span>Aerocam</span>
+        <span>AeroCam</span>
       </div>
-      <div id="statusPill" class="pill">Ready</div>
+      <div class="top-right">
+        <div id="statusPill" class="pill">Siap</div>
+        <button id="themeToggle" class="theme-btn" type="button" aria-label="Ganti tema">Tema</button>
+      </div>
     </div>
 
     <div class="main">
       <div class="preview-wrap">
         <video id="localVideo" autoplay playsinline muted></video>
         <div id="hero" class="hero-overlay">
-          <div style="font-size:18px;font-weight:700;">Start Phone Camera</div>
-          <div style="font-size:13px;color:var(--muted);max-width:280px;">
-            Tap below and allow camera &amp; mic access to stream directly to your PC.
+          <div class="hero-title">Mulai Kamera HP</div>
+          <div class="hero-desc">
+            Ketuk tombol di bawah lalu izinkan kamera &amp; mic untuk kirim langsung ke PC.
           </div>
           <div id="errorBanner" class="error-banner" role="alert"></div>
-          <button id="startBtn" class="hero-btn">Start Camera &amp; Connect</button>
+          <button id="startBtn" class="hero-btn" type="button">Mulai Kamera</button>
         </div>
       </div>
 
       <div class="controls">
         <div class="row" id="lensRow">
-          <button class="btn active" data-facing="environment">Back</button>
-          <button class="btn" data-facing="user">Front</button>
+          <button class="btn active" type="button" data-facing="environment">Belakang</button>
+          <button class="btn" type="button" data-facing="user">Depan</button>
         </div>
         <div class="row">
-          <button class="btn" id="res720">720p</button>
-          <button class="btn active" id="res1080">1080p</button>
-          <button class="btn" id="res4k">4K</button>
+          <button class="btn" type="button" id="res720">720p</button>
+          <button class="btn active" type="button" id="res1080">1080p</button>
+          <button class="btn" type="button" id="res4k">4K</button>
         </div>
         <div class="row">
-          <button class="btn" id="fps24">24 FPS</button>
-          <button class="btn" id="fps30">30 FPS</button>
-          <button class="btn active" id="fps60">60 FPS</button>
+          <button class="btn" type="button" id="fps24">24 FPS</button>
+          <button class="btn" type="button" id="fps30">30 FPS</button>
+          <button class="btn active" type="button" id="fps60">60 FPS</button>
         </div>
         <div class="row">
-          <button class="btn active" id="micBtn">Mic ON</button>
-          <button class="btn" id="torchBtn">Flash</button>
-          <button class="btn" id="blackoutBtn">OLED Dim</button>
+          <button class="btn active" type="button" id="micBtn">Mic Aktif</button>
+          <button class="btn" type="button" id="torchBtn">Flash</button>
+          <button class="btn" type="button" id="blackoutBtn">Redupkan</button>
         </div>
       </div>
     </div>
   </div>
 
-  <div id="blackout" class="blackout">Double-tap to wake screen</div>
+  <div id="blackout" class="blackout">Ketuk 2x untuk nyalakan layar</div>
 
   <script>
     const localVideo = document.getElementById("localVideo");
@@ -148,12 +199,53 @@
     const statusPill = document.getElementById("statusPill");
     const dot = document.getElementById("dot");
     const blackout = document.getElementById("blackout");
+    const themeToggle = document.getElementById("themeToggle");
 
-    const urlParams = new URLSearchParams(window.location.search);
-    const pairingToken = urlParams.get("token") || "";
+    // Auto system theme (fallback dark) + manual toggle
+    function applyTheme(mode) {
+      if (mode === "light" || mode === "dark") {
+        document.documentElement.setAttribute("data-theme", mode);
+      } else {
+        document.documentElement.removeAttribute("data-theme");
+      }
+      const isLight =
+        document.documentElement.getAttribute("data-theme") === "light" ||
+        (!document.documentElement.hasAttribute("data-theme") &&
+          window.matchMedia &&
+          window.matchMedia("(prefers-color-scheme: light)").matches);
+      themeToggle.textContent = isLight ? "Gelap" : "Terang";
+    }
+    applyTheme(localStorage.getItem("aerocam-theme") || "");
+    themeToggle.onclick = () => {
+      const cur = document.documentElement.getAttribute("data-theme");
+      const prefersLight =
+        window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+      const effectiveDark = cur ? cur === "dark" : !prefersLight;
+      const next = effectiveDark ? "light" : "dark";
+      localStorage.setItem("aerocam-theme", next);
+      applyTheme(next);
+    };
 
-    function authHeaders() {
-      const h = { "Content-Type": "application/json" };
+    // Read pairing token from URL fragment `#token=` and scrub URL immediately
+    function readPairingToken() {
+      const hash = window.location.hash ? window.location.hash.slice(1) : "";
+      const hashParams = new URLSearchParams(hash);
+      const fromHash = hashParams.get("token") || "";
+      if (fromHash) {
+        try {
+          window.history.replaceState(null, "", "/");
+        } catch (err) {
+          console.warn("Could not scrub URL hash:", err);
+        }
+        return fromHash;
+      }
+      return "";
+    }
+    const pairingToken = readPairingToken();
+
+    function authHeaders(withJson) {
+      const h = {};
+      if (withJson) h["Content-Type"] = "application/json";
       if (pairingToken) h["X-Aerocam-Token"] = pairingToken;
       return h;
     }
@@ -208,7 +300,7 @@
           wakeLock = await navigator.wakeLock.request("screen");
         }
       } catch (err) {
-        console.warn("WakeLock unavailable:", err);
+        console.warn("WakeLock tidak tersedia:", err);
       }
     }
 
@@ -243,8 +335,9 @@
           row.innerHTML = "";
           cams.forEach((c, idx) => {
             const btn = document.createElement("button");
+            btn.type = "button";
             btn.className = "btn" + (state.deviceId === c.deviceId || (!state.deviceId && idx === 0) ? " active" : "");
-            btn.textContent = c.label ? c.label.replace(/\(.*?\)/g, "").trim().slice(0, 14) : `Cam ${idx + 1}`;
+            btn.textContent = c.label ? c.label.replace(/\(.*?\)/g, "").trim().slice(0, 14) : `Kamera ${idx + 1}`;
             btn.onclick = async () => {
               state.deviceId = c.deviceId;
               await restartAndReplaceTracks();
@@ -253,7 +346,7 @@
           });
         }
       } catch (err) {
-        console.warn("Lens enumeration failed:", err);
+        console.warn("Gagal membaca daftar lensa:", err);
       }
     }
 
@@ -281,7 +374,7 @@
           p.encodings[0].maxBitrate = bps;
           p.encodings[0].maxFramerate = state.fps;
           p.degradationPreference = "maintain-framerate";
-          try { await s.setParameters(p); } catch (err) { console.warn("setParameters failed:", err); }
+          try { await s.setParameters(p); } catch (err) { console.warn("setParameters gagal:", err); }
         }
       });
     }
@@ -309,7 +402,7 @@
 
     function scheduleReconnect(delayMs) {
       if (reconnTimer) return;
-      setStatus("Reconnecting...", "conn");
+      setStatus("Menyambung ulang...", "conn");
       reconnTimer = setTimeout(() => {
         reconnTimer = null;
         connectWebRTC();
@@ -328,7 +421,7 @@
       }
 
       if (!pairingToken) {
-        showError("Missing pairing token. Rescan the QR code shown on your PC.");
+        showError("Token pairing tidak ditemukan. Scan ulang QR yang tampil di PC.");
         return;
       }
 
@@ -338,7 +431,7 @@
       const localIceQueue = [];
       const remoteIceQueue = [];
 
-      setStatus("Connecting...", "conn");
+      setStatus("Menyambung...", "conn");
 
       const thisPc = new RTCPeerConnection({ iceServers: [] });
       pc = thisPc;
@@ -355,14 +448,14 @@
             state.mic = !!cmd.enabled;
             if (stream) stream.getAudioTracks().forEach((t) => (t.enabled = state.mic));
             document.getElementById("micBtn").classList.toggle("active", state.mic);
-            document.getElementById("micBtn").textContent = state.mic ? "Mic ON" : "Mic OFF";
+            document.getElementById("micBtn").textContent = state.mic ? "Mic Aktif" : "Mic Mati";
           } else if (cmd.type === "set_torch") {
             toggleTorch(!!cmd.enabled);
           } else if (cmd.type === "set_blackout") {
             blackout.classList.toggle("show", !!cmd.enabled);
           }
         } catch (err) {
-          console.warn("DataChannel command error:", err);
+          console.warn("Perintah DataChannel gagal:", err);
         }
       };
 
@@ -371,9 +464,9 @@
       const sendIce = (candidate) => {
         fetch("/api/phone/ice", {
           method: "POST",
-          headers: authHeaders(),
+          headers: authHeaders(true),
           body: JSON.stringify({ session_id: thisSession, candidate }),
-        }).catch((err) => console.warn("ICE POST failed:", err));
+        }).catch((err) => console.warn("ICE POST gagal:", err));
       };
 
       thisPc.onicecandidate = (ev) => {
@@ -409,15 +502,15 @@
 
       const offerRes = await fetch("/api/phone/offer", {
         method: "POST",
-        headers: authHeaders(),
+        headers: authHeaders(true),
         body: JSON.stringify({
           session_id: thisSession,
           sdp: thisPc.localDescription.sdp,
-          device_name: navigator.platform || "Mobile",
+          device_name: navigator.platform || "Kamera HP",
         }),
       });
       if (!offerRes.ok) {
-        showError(`Pairing rejected (${offerRes.status}). Rescan the QR code on your PC.`);
+        showError(`Pairing ditolak (${offerRes.status}). Scan ulang QR di PC.`);
         return;
       }
 
@@ -429,27 +522,30 @@
       pollTimer = setInterval(async () => {
         if (thisPc !== pc) return;
         try {
-          const res = await fetch(`/api/phone/poll?session=${encodeURIComponent(thisSession)}&token=${encodeURIComponent(pairingToken)}`);
+          const res = await fetch(
+            `/api/phone/poll?session=${encodeURIComponent(thisSession)}`,
+            { headers: authHeaders(false) }
+          );
           if (!res.ok) return;
           const data = await res.json();
           if (thisPc !== pc) return;
           if (data.answer && thisPc.signalingState === "have-local-offer") {
             await thisPc.setRemoteDescription({ type: "answer", sdp: data.answer.sdp });
             while (remoteIceQueue.length > 0) {
-              try { await thisPc.addIceCandidate(remoteIceQueue.shift()); } catch (err) { console.warn("Queued ICE failed:", err); }
+              try { await thisPc.addIceCandidate(remoteIceQueue.shift()); } catch (err) { console.warn("ICE antrean gagal:", err); }
             }
           }
           if (Array.isArray(data.ice)) {
             for (const c of data.ice) {
               if (thisPc.remoteDescription) {
-                try { await thisPc.addIceCandidate(c); } catch (err) { console.warn("ICE add failed:", err); }
+                try { await thisPc.addIceCandidate(c); } catch (err) { console.warn("ICE gagal:", err); }
               } else {
                 remoteIceQueue.push(c);
               }
             }
           }
         } catch (err) {
-          console.warn("Poll error:", err);
+          console.warn("Poll gagal:", err);
         }
       }, 350);
 
@@ -463,7 +559,9 @@
             const b = await navigator.getBattery();
             bat = Math.round(b.level * 100);
           }
-        } catch {}
+        } catch (err) {
+          console.warn("Battery API tidak tersedia:", err);
+        }
         dc.send(JSON.stringify({
           type: "telemetry",
           width: s.width || 0,
@@ -483,7 +581,7 @@
         await vt.applyConstraints({ advanced: [{ torch: state.torch }] });
         document.getElementById("torchBtn").classList.toggle("active", state.torch);
       } catch (err) {
-        console.warn("Torch toggle unsupported:", err);
+        console.warn("Flash tidak didukung di browser ini:", err);
       }
     }
 
@@ -496,7 +594,6 @@
       const fps60 = document.getElementById("fps60");
       fps60.classList.toggle("active", state.fps === 60);
       fps60.disabled = state.res === "4k";
-      fps60.style.opacity = state.res === "4k" ? "0.35" : "1";
     }
 
     startBtn.onclick = async () => {
@@ -507,7 +604,7 @@
         await startStream();
         await connectWebRTC();
       } catch (err) {
-        showError(`Camera error: ${err && err.message ? err.message : String(err)}. Check browser camera permission and reload.`);
+        showError(`Kamera gagal dibuka: ${err && err.message ? err.message : String(err)}. Cek izin kamera di browser lalu muat ulang.`);
       }
     };
 
@@ -532,7 +629,7 @@
       state.mic = !state.mic;
       if (stream) stream.getAudioTracks().forEach((t) => (t.enabled = state.mic));
       document.getElementById("micBtn").classList.toggle("active", state.mic);
-      document.getElementById("micBtn").textContent = state.mic ? "Mic ON" : "Mic OFF";
+      document.getElementById("micBtn").textContent = state.mic ? "Mic Aktif" : "Mic Mati";
     };
 
     document.getElementById("torchBtn").onclick = () => toggleTorch();

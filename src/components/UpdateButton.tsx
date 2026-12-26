@@ -1,109 +1,154 @@
 import React from "react";
-import { AlertCircle, Check, Download, RefreshCw } from "lucide-react";
-import type { UpdateStatus } from "../hooks/useUpdater";
+import { AlertCircle, Check, Download, RefreshCw, ShieldAlert } from "lucide-react";
+import type { PreparedUpdateInfo, UpdateStatus } from "../hooks/useUpdater";
 
 interface Props {
   status: UpdateStatus;
   currentVersion: string;
   latestVersion: string;
+  hasSha256Sidecar: boolean;
+  preparedInfo: PreparedUpdateInfo | null;
   errorMsg?: string;
-  compact?: boolean;
   onCheck: () => void;
   onInstall: () => void;
+  onConfirmUnsigned: () => void;
+  onCancelUnsigned: () => void;
 }
 
 export const UpdateButton: React.FC<Props> = ({
   status,
   currentVersion,
   latestVersion,
+  hasSha256Sidecar,
+  preparedInfo,
   errorMsg,
-  compact = false,
   onCheck,
   onInstall,
+  onConfirmUnsigned,
+  onCancelUnsigned,
 }) => {
-  if (status === "available") {
-    return (
-      <button
-        onClick={onInstall}
-        title={`Download and install Aerocam v${latestVersion}`}
-        className={`flex items-center gap-1.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-300 font-semibold cursor-pointer transition ${
-          compact ? "p-1.5" : "px-2.5 py-1 text-xs"
-        }`}
-      >
-        <Download className="w-3.5 h-3.5" />
-        {!compact && <span>Update v{latestVersion}</span>}
-      </button>
-    );
-  }
-
-  if (status === "downloading") {
-    return (
-      <button
-        disabled
-        className={`flex items-center gap-1.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 font-medium cursor-wait ${
-          compact ? "p-1.5" : "px-2.5 py-1 text-xs"
-        }`}
-      >
-        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-        {!compact && <span>Updating...</span>}
-      </button>
-    );
-  }
-
-  if (status === "checking") {
-    return (
-      <button
-        disabled
-        className={`flex items-center gap-1.5 rounded-full bg-white/5 border border-white/10 text-slate-300 ${
-          compact ? "p-1.5" : "px-2.5 py-1 text-xs"
-        }`}
-      >
-        <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" />
-        {!compact && <span>Checking</span>}
-      </button>
-    );
-  }
-
-  if (status === "latest") {
-    return (
-      <button
-        onClick={onCheck}
-        title="You are on the latest version"
-        className={`flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 cursor-pointer ${
-          compact ? "p-1.5" : "px-2.5 py-1 text-xs"
-        }`}
-      >
-        <Check className="w-3.5 h-3.5" />
-        {!compact && <span>Latest</span>}
-      </button>
-    );
-  }
-
-  if (status === "error") {
-    return (
-      <button
-        onClick={onCheck}
-        title={errorMsg || "Update check failed. Click to retry."}
-        className={`flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 cursor-pointer ${
-          compact ? "p-1.5" : "px-2.5 py-1 text-xs"
-        }`}
-      >
-        <AlertCircle className="w-3.5 h-3.5" />
-        {!compact && <span>Retry</span>}
-      </button>
-    );
-  }
-
   return (
-    <button
-      onClick={onCheck}
-      title="Check for updates"
-      className={`flex items-center gap-1.5 rounded-full bg-black/50 hover:bg-white/10 backdrop-blur-md border border-white/10 text-slate-300 hover:text-white cursor-pointer transition ${
-        compact ? "p-1.5" : "px-2.5 py-1 text-xs font-mono"
-      }`}
-    >
-      <RefreshCw className="w-3 h-3 text-sky-400" />
-      {!compact && <span>v{currentVersion}</span>}
-    </button>
+    <>
+      {status === "available" && (
+        <button
+          type="button"
+          onClick={onInstall}
+          title={
+            hasSha256Sidecar
+              ? `Unduh & verifikasi AeroCam v${latestVersion}`
+              : `AeroCam v${latestVersion} tersedia (tanpa file .sha256 — akan diblokir fail-closed)`
+          }
+          className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer ac-btn-accent"
+        >
+          <Download className="w-3 h-3" />
+          <span>Update v{latestVersion}</span>
+        </button>
+      )}
+
+      {status === "downloading" && (
+        <button
+          type="button"
+          disabled
+          className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium cursor-wait ac-btn opacity-80"
+        >
+          <RefreshCw className="w-3 h-3 animate-spin" />
+          <span>Memverifikasi...</span>
+        </button>
+      )}
+
+      {status === "checking" && (
+        <button
+          type="button"
+          disabled
+          className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium ac-btn opacity-80"
+        >
+          <RefreshCw className="w-3 h-3 animate-spin" />
+          <span>Cek...</span>
+        </button>
+      )}
+
+      {status === "latest" && (
+        <button
+          type="button"
+          onClick={onCheck}
+          title="Versi sudah paling baru"
+          className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-emerald-400 border border-emerald-500/30 bg-emerald-500/10 cursor-pointer"
+        >
+          <Check className="w-3 h-3" />
+          <span>Terbaru</span>
+        </button>
+      )}
+
+      {status === "error" && (
+        <button
+          type="button"
+          onClick={onCheck}
+          title={errorMsg || "Gagal cek update. Klik untuk coba lagi."}
+          className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-rose-400 border border-rose-500/30 bg-rose-500/10 cursor-pointer"
+        >
+          <AlertCircle className="w-3 h-3" />
+          <span>Coba Lagi</span>
+        </button>
+      )}
+
+      {(status === "idle" || status === "confirm_unsigned") && (
+        <button
+          type="button"
+          onClick={onCheck}
+          title="Cek pembaruan AeroCam"
+          className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-mono ac-btn cursor-pointer text-[var(--ac-text-muted)]"
+        >
+          <RefreshCw className="w-3 h-3 text-[var(--ac-accent)]" />
+          <span>v{currentVersion}</span>
+        </button>
+      )}
+
+      {status === "confirm_unsigned" && preparedInfo && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Konfirmasi Installer Tanpa Tanda Tangan Digital"
+        >
+          <div className="ac-glass rounded-xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h2 className="text-sm font-semibold">
+                  Installer v{preparedInfo.version} belum bertanda tangan digital
+                </h2>
+                <p className="text-xs text-[var(--ac-text-muted)] leading-relaxed">
+                  File <span className="font-mono">{preparedInfo.installer_name}</span> sudah lolos
+                  verifikasi checksum <span className="font-semibold">SHA-256 resmi</span>, namun
+                  status Authenticode Windows masih{" "}
+                  <span className="font-mono text-amber-400">{preparedInfo.authenticode_status}</span>.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-black/25 border border-[var(--ac-border)] p-2.5 text-[11px] font-mono break-all text-[var(--ac-text-muted)]">
+              SHA-256: {preparedInfo.sha256}
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={onCancelUnsigned}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium ac-btn cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={onConfirmUnsigned}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold ac-btn-accent cursor-pointer"
+              >
+                Tetap Jalankan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 };

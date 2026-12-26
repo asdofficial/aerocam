@@ -202,7 +202,7 @@ class AerocamPin : public IPin, public IAMStreamConfig, public IKsPropertySet, p
             for (int x = 0; x < w; x += 2) {
                 uint8_t Y0 = 16, Y1 = 16, U = 128, V = 128;
                 if (isBarRow && x >= barX && x < barX + barW) {
-                    Y0 = 140; Y1 = 140; U = 160; V = 100; // subtle cyan pulse
+                    Y0 = 165; Y1 = 165; U = 86; V = 166; // subtle amber pulse
                 }
                 row[x * 2 + 0] = Y0;
                 row[x * 2 + 1] = U;
@@ -243,10 +243,29 @@ class AerocamPin : public IPin, public IAMStreamConfig, public IKsPropertySet, p
         }
     }
 
+    static uint64_t GetUnixEpochMs() {
+        FILETIME ft{};
+        GetSystemTimeAsFileTime(&ft);
+        ULARGE_INTEGER ui{};
+        ui.LowPart = ft.dwLowDateTime;
+        ui.HighPart = ft.dwHighDateTime;
+        constexpr uint64_t EPOCH_DIFF = 116444736000000000ULL;
+        if (ui.QuadPart < EPOCH_DIFF) return 0;
+        return (ui.QuadPart - EPOCH_DIFF) / 10000ULL;
+    }
+
+    static bool IsTimestampFresh(uint64_t tsMs, uint64_t nowMs) {
+        if (tsMs == 0 || nowMs == 0) return false;
+        if (tsMs > nowMs + 5000ULL) return false; // reject invalid future skew
+        if (nowMs > tsMs && (nowMs - tsMs) > 2000ULL) return false; // stale (>2s)
+        return true;
+    }
+
     bool ReadFrameSeqlock(uint8_t* dst, int dw, int dh) {
         OpenShmIfNeeded();
         if (!m_shm) return false;
         const AerocamShmHeader* hdr = &m_shm->header;
+        const uint64_t nowMs = GetUnixEpochMs();
 
         for (int attempt = 0; attempt < 3; attempt++) {
             uint64_t seq1 = __atomic_load_n(&hdr->frame_seq, __ATOMIC_ACQUIRE);
@@ -259,8 +278,12 @@ class AerocamPin : public IPin, public IAMStreamConfig, public IKsPropertySet, p
             uint32_t slot = __atomic_load_n(&hdr->active_slot, __ATOMIC_RELAXED) & 1u;
             int sw = (int)__atomic_load_n(&hdr->width, __ATOMIC_RELAXED);
             int sh = (int)__atomic_load_n(&hdr->height, __ATOMIC_RELAXED);
+            uint64_t tsMs = __atomic_load_n(&hdr->last_timestamp_ms, __ATOMIC_RELAXED);
 
             if (magic != AEROCAM_SHM_MAGIC || version != AEROCAM_SHM_VERSION || streaming != 1u) {
+                return false;
+            }
+            if (!IsTimestampFresh(tsMs, nowMs)) {
                 return false;
             }
             if (!IsValidDims(sw, sh)) {
@@ -797,9 +820,11 @@ public:
     }
     HRESULT STDMETHODCALLTYPE QueryVendorInfo(LPWSTR* pVendorInfo) override {
         if (!pVendorInfo) return E_POINTER;
-        *pVendorInfo = (LPWSTR)CoTaskMemAlloc(sizeof(L"Aerocam"));
+        static const wchar_t kVendor[] = L"ASD Open Source Project";
+        const size_t count = sizeof(kVendor) / sizeof(wchar_t);
+        *pVendorInfo = (LPWSTR)CoTaskMemAlloc(sizeof(kVendor));
         if (!*pVendorInfo) return E_OUTOFMEMORY;
-        wcscpy_s(*pVendorInfo, 8, L"Aerocam");
+        wcscpy_s(*pVendorInfo, count, kVendor);
         return S_OK;
     }
 

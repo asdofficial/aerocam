@@ -1,19 +1,42 @@
-# Aerocam
+# AeroCam
 
-**Aerocam** adalah aplikasi webcam dan mikrofon ringan untuk Windows 11 yang menghubungkan kamera iPhone (Safari) dan Android (Chrome) lewat **QR Wireless (Wi-Fi LAN)** atau **USB Wired (kabel)** tanpa watermark dan tanpa batas resolusi (720p, 1080p, 4K @ 24/30/60fps).
+**AeroCam** adalah aplikasi Windows ringan dari **ASD Open Source Project** untuk menjadikan kamera dan mikrofon HP (Android / iPhone) sebagai webcam PC lewat Wi-Fi lokal atau kabel USB — tanpa install aplikasi di HP.
 
-## Cara Pakai Cepat
-1. Jalankan installer `Aerocam_1.0.6_x64-setup.exe` di folder `release/` (otomatis mendaftarkan `AerocamVcam.dll` dan membuka port `8443` + WebRTC untuk profil jaringan *Private/Domain* di Windows Firewall).
-2. Buka **Aerocam**, lalu pilih mode koneksi:
-   - **Wireless (QR):** Scan QR Code dengan kamera iPhone/Android, buka di Safari/Chrome, lalu izinkan kamera & mikrofon.
-   - **USB Wired:**
-     - **Android (Direct USB / ADB Reverse):** Aktifkan *USB Debugging*, colok kabel USB, lalu klik **Launch on Android via USB**. Jika ADB belum terpasang, klik **Install ADB** sekali saja.
-     - **iPhone & Android (USB Tethering):** Colok kabel USB, aktifkan *Personal Hotspot* (iPhone) atau *USB Tethering* (Android), lalu klik **Use USB QR**.
-3. Pilih **Aerocam Virtual Camera** di Zoom, Google Meet, Discord, atau OBS Studio.
+## Unduh & Instalasi
 
-## Shortcut Keyboard
-- `Ctrl+1` .. `Ctrl+5`: Ganti preset tampilan UI (`Continuity`, `Compact HUD`, `Bento Grid`, `Hybrid OLED`, `Glass Aurora`)
-- `Ctrl+M`: Mute / Unmute mikrofon
-- `Ctrl+F`: Mirror horizontal
-- `Ctrl+G`: Toggle garis bantu (Rule of Thirds)
-- `Ctrl+Q`: Buka / tutup layar Pairing
+1. Jalankan installer resmi `Aerocam_1.1.0_x64-setup.exe` (verifikasi checksum dengan file `Aerocam_1.1.0_x64-setup.exe.sha256` yang menyertainya).
+   - *Catatan:* Installer open-source ini belum bertanda tangan digital Authenticode (`NotSigned`). Verifikasi SHA-256 sebelum menjalankan.
+2. Atau pakai mode portable di folder `release/`: jalankan `Install_VirtualCam.bat` (Run as Administrator) lalu buka `Aerocam.exe`.
+3. Pilih **`Aerocam Virtual Camera`** di Zoom, Discord, OBS, Google Meet, atau Microsoft Teams.
+
+## Fitur Utama
+
+- **Tanpa Aplikasi HP**: Scan QR di browser Safari/Chrome HP (Wi-Fi lokal) atau sambungkan via kabel USB (Android ADB / iPhone Hotspot USB).
+- **Desain Compact Pro (ASD)**: Custom titlebar tipis, tema otomatis mengikuti sistem (Dark/Light), dan 2 mode tampilan (**Mode Lengkap** & **Mode Ringkas**).
+- **Kontrol Kamera Lengkap**: 720p / 1080p / 4K, 24 / 30 / 60 FPS (4K maks 30 FPS), Mirror, Rotasi 90°, Pencahayaan, Kontras, Saturasi, Zoom Digital, Preset Warna (`Natural`/`Cerah`/`Studio`/`Mono`), Flash HP, Redupkan Layar HP, dan pemilih Output Audio PC.
+- **Keamanan Lokal**: Token pairing acak 256-bit per sesi (`#token=` + header `X-Aerocam-Token`), kunci TLS lokal owner-only berbasis SID, validasi `Origin` ketat pada IPC, serta verifikasi SHA-256 *fail-closed* untuk auto-updater dan Android Platform-Tools.
+
+## Build & Verifikasi dari Source
+
+```powershell
+npm ci
+npx tsc --noEmit
+npx vitest run
+npm run build
+powershell -ExecutionPolicy Bypass -File vcam-dll/build_vcam.ps1
+cd src-tauri
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+Untuk memaketkan rilis + sidecar `.sha256`:
+
+```powershell
+python package.py
+```
+
+## Lisensi & Keamanan
+
+- Lisensi: [MIT License](LICENSE) — © 2026 **ASD Open Source Project**.
+- Pelaporan keamanan: lihat [SECURITY.md](SECURITY.md).
+- Riwayat perubahan: lihat [CHANGELOG.md](CHANGELOG.md).

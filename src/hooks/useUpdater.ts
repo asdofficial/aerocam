@@ -7,41 +7,36 @@ export type UpdateStatus =
   | "latest"
   | "available"
   | "downloading"
+  | "confirm_unsigned"
   | "error";
 
-const RELEASES_API = "https://api.github.com/repos/asdofficial/aerocam/releases/latest";
-
-function parseSemver(raw: string): [number, number, number] {
-  const clean = raw.split("|")[0].trim().replace(/^v/i, "");
-  const parts = clean.split(".").map((n) => parseInt(n, 10) || 0);
-  return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+export interface UpdateCheckResult {
+  available: boolean;
+  current_version: string;
+  latest_version: string;
+  installer_name: string | null;
+  has_sha256_sidecar: boolean;
+  release_url: string | null;
 }
 
-function isNewer(latest: string, current: string): boolean {
-  const a = parseSemver(latest);
-  const b = parseSemver(current);
-  for (let i = 0; i < 3; i++) {
-    if (a[i] > b[i]) return true;
-    if (a[i] < b[i]) return false;
-  }
-  return false;
+export interface PreparedUpdateInfo {
+  version: string;
+  installer_name: string;
+  sha256: string;
+  authenticode_status: string;
+  requires_unsigned_confirmation: boolean;
 }
 
 export function getShortVersion(raw: string): string {
-  return raw.split("|")[0].trim().replace(/^v/i, "") || "1.0.5";
-}
-
-interface ReleaseAsset {
-  name?: string;
-  browser_download_url?: string;
-  digest?: string;
+  const cleaned = raw.split("|")[0].trim().replace(/^v/i, "");
+  return cleaned || "0.0.0";
 }
 
 export function useUpdater(currentVersion: string) {
   const [status, setStatus] = useState<UpdateStatus>("idle");
   const [latestVersion, setLatestVersion] = useState<string>("");
-  const [downloadUrl, setDownloadUrl] = useState<string>("");
-  const [expectedSha256, setExpectedSha256] = useState<string | null>(null);
+  const [hasSha256Sidecar, setHasSha256Sidecar] = useState<boolean>(false);
+  const [preparedInfo, setPreparedInfo] = useState<PreparedUpdateInfo | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const autoCheckedRef = useRef(false);
 
@@ -52,26 +47,10 @@ export function useUpdater(currentVersion: string) {
       setErrorMsg("");
 
       try {
-        const res = await fetch(RELEASES_API, {
-          headers: { Accept: "application/vnd.github+json" },
-          cache: "no-store",
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        const tag = String(data.tag_name || "");
-        const assets: ReleaseAsset[] = Array.isArray(data.assets) ? data.assets : [];
-        const installer =
-          assets.find((a) => a.name?.toLowerCase().endsWith("-setup.exe")) ||
-          assets.find((a) => a.name?.toLowerCase().endsWith(".exe"));
-
-        if (tag && installer?.browser_download_url && isNewer(tag, currentVersion)) {
-          setLatestVersion(getShortVersion(tag));
-          setDownloadUrl(installer.browser_download_url);
-          setExpectedSha256(
-            typeof installer.digest === "string" && installer.digest.startsWith("sha256:")
-              ? installer.digest.slice(7)
-              : null
-          );
+        const res = await invoke<UpdateCheckResult>("check_for_update");
+        if (res.available) {
+          setLatestVersion(getShortVersion(res.latest_version));
+          setHasSha256Sidecar(res.has_sha256_sidecar);
           setStatus("available");
         } else if (!silent) {
           setStatus("latest");
@@ -81,32 +60,55 @@ export function useUpdater(currentVersion: string) {
         }
       } catch (err) {
         if (!silent) {
-          setErrorMsg(err instanceof Error ? err.message : "Check failed");
+          setErrorMsg(err instanceof Error ? err.message : String(err));
           setStatus("error");
         }
       }
     },
-    [currentVersion, status]
+    [status]
   );
 
   const installUpdate = useCallback(async () => {
-    if (!downloadUrl || status === "downloading") return;
+    if (status === "downloading") return;
     setStatus("downloading");
     setErrorMsg("");
     try {
-      await invoke("install_update", { downloadUrl, expectedSha256 });
+      const prepared = await invoke<PreparedUpdateInfo>("prepare_update");
+      setPreparedInfo(prepared);
+      if (prepared.requires_unsigned_confirmation) {
+        setStatus("confirm_unsigned");
+      } else {
+        await invoke("launch_prepared_update", { allowUnsigned: false });
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Update failed");
+      setErrorMsg(err instanceof Error ? err.message : String(err));
       setStatus("error");
     }
-  }, [downloadUrl, expectedSha256, status]);
+  }, [status]);
+
+  const confirmUnsignedInstall = useCallback(async () => {
+    if (!preparedInfo) return;
+    setStatus("downloading");
+    setErrorMsg("");
+    try {
+      await invoke("launch_prepared_update", { allowUnsigned: true });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setStatus("error");
+    }
+  }, [preparedInfo]);
+
+  const cancelUnsignedInstall = useCallback(() => {
+    setPreparedInfo(null);
+    setStatus("available");
+  }, []);
 
   useEffect(() => {
     if (autoCheckedRef.current || !currentVersion) return;
-    autoCheckedRef.current = true;
     const t = setTimeout(() => {
-      checkForUpdate(true);
-    }, 2000);
+      autoCheckedRef.current = true;
+      void checkForUpdate(true);
+    }, 2500);
     return () => clearTimeout(t);
   }, [currentVersion, checkForUpdate]);
 
@@ -114,8 +116,12 @@ export function useUpdater(currentVersion: string) {
     status,
     currentVersion: getShortVersion(currentVersion),
     latestVersion,
+    hasSha256Sidecar,
+    preparedInfo,
     errorMsg,
     checkForUpdate,
     installUpdate,
+    confirmUnsignedInstall,
+    cancelUnsignedInstall,
   };
 }

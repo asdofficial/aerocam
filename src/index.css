@@ -1,17 +1,124 @@
 @import "tailwindcss";
 
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ac-bg: #0e1014;
+  --ac-bg-elevated: rgba(22, 25, 32, 0.84);
+  --ac-surface: rgba(28, 32, 40, 0.78);
+  --ac-surface-hover: rgba(42, 48, 60, 0.82);
+  --ac-surface-solid: #161920;
+  --ac-border: rgba(255, 255, 255, 0.09);
+  --ac-border-strong: rgba(255, 255, 255, 0.16);
+  --ac-text: #f3f4f6;
+  --ac-text-muted: #9aa1ae;
+  --ac-text-subtle: #6b7280;
+  --ac-accent: #f59e0b;
+  --ac-accent-hover: #fbbf24;
+  --ac-accent-soft: rgba(245, 158, 11, 0.14);
+  --ac-accent-border: rgba(245, 158, 11, 0.42);
+  --ac-accent-ink: #171207;
+  --ac-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  --ac-shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.24);
+  --ac-scroll: rgba(255, 255, 255, 0.15);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ac-bg: #f4f5f8;
+  --ac-bg-elevated: rgba(255, 255, 255, 0.86);
+  --ac-surface: rgba(255, 255, 255, 0.92);
+  --ac-surface-hover: rgba(241, 243, 248, 0.96);
+  --ac-surface-solid: #ffffff;
+  --ac-border: rgba(15, 23, 42, 0.1);
+  --ac-border-strong: rgba(15, 23, 42, 0.18);
+  --ac-text: #111318;
+  --ac-text-muted: #525b6a;
+  --ac-text-subtle: #7c8596;
+  --ac-accent: #d97706;
+  --ac-accent-hover: #b45309;
+  --ac-accent-soft: rgba(217, 119, 6, 0.12);
+  --ac-accent-border: rgba(217, 119, 6, 0.4);
+  --ac-accent-ink: #ffffff;
+  --ac-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+  --ac-shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.05);
+  --ac-scroll: rgba(15, 23, 42, 0.18);
+}
+
 @layer base {
-  :root {
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    color-scheme: dark;
-  }
-  body {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
     margin: 0;
-    background: #0a0a0c;
-    color: #f8fafc;
+    padding: 0;
     overflow: hidden;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--ac-bg);
+    color: var(--ac-text);
     user-select: none;
   }
+
+  ::selection {
+    background: var(--ac-accent-soft);
+    color: var(--ac-text);
+  }
+}
+
+.ac-glass {
+  background: var(--ac-bg-elevated);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--ac-border);
+  box-shadow: var(--ac-shadow-sm);
+}
+
+.ac-card {
+  background: var(--ac-surface);
+  border: 1px solid var(--ac-border);
+  box-shadow: var(--ac-shadow-sm);
+}
+
+.ac-btn {
+  background: var(--ac-surface);
+  border: 1px solid var(--ac-border);
+  color: var(--ac-text);
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+}
+
+.ac-btn:hover:not(:disabled) {
+  background: var(--ac-surface-hover);
+  border-color: var(--ac-border-strong);
+}
+
+.ac-btn-active {
+  background: var(--ac-accent-soft);
+  border: 1px solid var(--ac-accent-border);
+  color: var(--ac-accent);
+}
+
+.ac-btn-accent {
+  background: var(--ac-accent);
+  color: var(--ac-accent-ink);
+  border: 1px solid transparent;
+  transition: background-color 150ms ease-out, transform 150ms ease-out;
+}
+
+.ac-btn-accent:hover:not(:disabled) {
+  background: var(--ac-accent-hover);
+}
+
+.ac-btn-accent:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.ac-range {
+  accent-color: var(--ac-accent);
+}
+
+.ac-panel-transition {
+  transition: width 160ms ease-out, opacity 150ms ease-out;
 }
 
 ::-webkit-scrollbar {
@@ -22,6 +129,6 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--ac-scroll);
   border-radius: 999px;
 }

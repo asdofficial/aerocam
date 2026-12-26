@@ -1,4 +1,4 @@
-export type UiPreset = "continuity" | "hud" | "bento" | "hybrid" | "aurora";
+export type UiPreset = "full" | "compact";
 
 export interface AerocamConfig {
   ui_preset: UiPreset;
@@ -38,6 +38,8 @@ export interface AppInfo {
   version: string;
   ipc_port: number;
   https_port: number;
+  https_ready: boolean;
+  https_error: string | null;
   pairing_token: string;
   vcam_registered: boolean;
 }
@@ -48,16 +50,8 @@ export interface TelemetryStats {
   width: number;
   height: number;
   fps: number;
-  latencyMs: number;
-  bitrateMbps: number;
+  latencyMs: number | null;
+  bitrateMbps: number | null;
   battery: number | null;
   sourceMode: "phone" | "test" | "none";
 }
-
-export const UI_PRESET_META: { id: UiPreset; name: string; desc: string }[] = [
-  { id: "hybrid", name: "Hybrid OLED", desc: "Preview with right control panel" },
-  { id: "continuity", name: "Continuity", desc: "Full preview with floating dock" },
-  { id: "hud", name: "Compact HUD", desc: "Small always-on-top window" },
-  { id: "bento", name: "Bento Grid", desc: "Cards with always-visible QR" },
-  { id: "aurora", name: "Glass Aurora", desc: "Translucent panels with soft glow" },
-];

@@ -19,9 +19,22 @@ use vcam_shm::VcamShm;
 struct DesktopState {
     ipc_port: Mutex<u16>,
     https_port: u16,
+    https_error: Option<String>,
     pairing_token: String,
     vcam_shm: Arc<VcamShm>,
     shutdown_tx: watch::Sender<bool>,
+    pending_update: Mutex<Option<system::PendingUpdate>>,
+}
+
+pub fn run_firewall_helper() -> i32 {
+    let cfg = load_config();
+    match system::configure_firewall_elevated_inner(cfg.port) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("Firewall helper error: {}", e);
+            1
+        }
+    }
 }
 
 fn generate_pairing_token() -> Result<String, String> {
@@ -37,6 +50,8 @@ fn get_app_info(state: State<DesktopState>) -> serde_json::Value {
         "version": get_version(),
         "ipc_port": ipc_port,
         "https_port": state.https_port,
+        "https_ready": state.https_error.is_none(),
+        "https_error": state.https_error,
         "pairing_token": state.pairing_token,
         "vcam_registered": system::is_vcam_registered()
     })
@@ -88,13 +103,43 @@ fn set_hud_mode(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn install_update(
+async fn check_for_update() -> Result<system::UpdateCheckResult, String> {
+    let current = get_version();
+    tokio::task::spawn_blocking(move || system::check_for_update_backend(&current))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn prepare_update(
+    state: State<'_, DesktopState>,
+) -> Result<system::PreparedUpdateInfo, String> {
+    let current = get_version();
+    let prepared = tokio::task::spawn_blocking(move || system::prepare_update_backend(&current))
+        .await
+        .map_err(|e| e.to_string())??;
+    let info = prepared.info.clone();
+    if let Ok(mut guard) = state.pending_update.lock() {
+        *guard = Some(prepared);
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+async fn launch_prepared_update(
     app: tauri::AppHandle,
-    download_url: String,
-    expected_sha256: Option<String>,
+    state: State<'_, DesktopState>,
+    allow_unsigned: bool,
 ) -> Result<(), String> {
+    let pending = state
+        .pending_update
+        .lock()
+        .map_err(|_| "Gagal membaca status update".to_string())?
+        .clone()
+        .ok_or_else(|| "Belum ada installer update yang disiapkan".to_string())?;
+
     tokio::task::spawn_blocking(move || {
-        system::download_and_launch_update(&app, download_url, expected_sha256)
+        system::launch_prepared_update(&app, &pending, allow_unsigned)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -177,14 +222,14 @@ pub fn run() {
             return;
         }
     };
-    let ipc_port = match rt.block_on(start_servers(
+    let started = match rt.block_on(start_servers(
         https_port,
         tls_paths.cert_path,
         tls_paths.key_path,
         server_state,
         shutdown_rx,
     )) {
-        Ok(p) => p,
+        Ok(s) => s,
         Err(e) => {
             eprintln!("Fatal server startup error: {}", e);
             return;
@@ -193,11 +238,13 @@ pub fn run() {
 
     let app = match tauri::Builder::default()
         .manage(DesktopState {
-            ipc_port: Mutex::new(ipc_port),
+            ipc_port: Mutex::new(started.ipc_port),
             https_port,
+            https_error: started.https_error,
             pairing_token,
             vcam_shm,
             shutdown_tx,
+            pending_update: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
@@ -210,7 +257,9 @@ pub fn run() {
             unregister_vcam,
             fix_firewall,
             set_hud_mode,
-            install_update,
+            check_for_update,
+            prepare_update,
+            launch_prepared_update,
             get_usb_status,
             connect_android_usb,
             install_adb_tool,

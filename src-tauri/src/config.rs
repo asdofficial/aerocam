@@ -2,14 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+/// Two-mode UI layout (Mode Lengkap / Mode Ringkas) with backward-compatible
+/// aliases for legacy v1.0.x configs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UiPreset {
-    Continuity,
-    Hud,
-    Bento,
-    Hybrid,
-    Aurora,
+    #[serde(alias = "hybrid", alias = "continuity", alias = "bento", alias = "aurora")]
+    Full,
+    #[serde(alias = "hud")]
+    Compact,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,7 +64,7 @@ pub struct AerocamConfig {
 impl Default for AerocamConfig {
     fn default() -> Self {
         Self {
-            ui_preset: UiPreset::Hybrid,
+            ui_preset: UiPreset::Full,
             resolution: Resolution::R1080p,
             fps: 60,
             port: 8443,
@@ -83,7 +84,7 @@ impl Default for AerocamConfig {
     }
 }
 
-/// Portable-first data directory: `./data` next to exe if writable, else `%LOCALAPPDATA%\Aerocam`.
+/// Portable-first data directory: `./data` next to exe if writable, else `%LOCALAPPDATA%\AeroCam`.
 pub fn get_data_dir() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
@@ -94,7 +95,7 @@ pub fn get_data_dir() -> PathBuf {
         }
     }
     if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local_app).join("Aerocam");
+        let dir = PathBuf::from(local_app).join("AeroCam");
         let _ = fs::create_dir_all(&dir);
         return dir;
     }
@@ -132,7 +133,7 @@ mod tests {
         let cfg = AerocamConfig::default();
         let json = serde_json::to_string(&cfg).expect("serialize");
         let parsed: AerocamConfig = serde_json::from_str(&json).expect("deserialize");
-        assert_eq!(parsed.ui_preset, UiPreset::Hybrid);
+        assert_eq!(parsed.ui_preset, UiPreset::Full);
         assert_eq!(parsed.resolution, Resolution::R1080p);
         assert_eq!(parsed.color_preset, ColorPreset::Natural);
         assert_eq!(parsed.aspect_mode, AspectMode::Cover);
@@ -140,13 +141,26 @@ mod tests {
     }
 
     #[test]
+    fn legacy_preset_aliases_migrate_cleanly() {
+        let hud: AerocamConfig =
+            serde_json::from_str(r#"{"ui_preset":"hud"}"#).expect("hud alias");
+        assert_eq!(hud.ui_preset, UiPreset::Compact);
+
+        for legacy in ["hybrid", "continuity", "bento", "aurora"] {
+            let json = format!(r#"{{"ui_preset":"{}"}}"#, legacy);
+            let parsed: AerocamConfig = serde_json::from_str(&json).expect("legacy alias");
+            assert_eq!(parsed.ui_preset, UiPreset::Full);
+        }
+    }
+
+    #[test]
     fn enum_serde_values() {
-        let json = r#"{"ui_preset":"bento","resolution":"4k","fps":24,"color_preset":"mono","aspect_mode":"contain"}"#;
+        let json = r#"{"ui_preset":"compact","resolution":"4k","fps":24,"color_preset":"studio","aspect_mode":"contain"}"#;
         let parsed: AerocamConfig = serde_json::from_str(json).expect("deserialize");
-        assert_eq!(parsed.ui_preset, UiPreset::Bento);
+        assert_eq!(parsed.ui_preset, UiPreset::Compact);
         assert_eq!(parsed.resolution, Resolution::R4k);
         assert_eq!(parsed.fps, 24);
-        assert_eq!(parsed.color_preset, ColorPreset::Mono);
+        assert_eq!(parsed.color_preset, ColorPreset::Studio);
         assert_eq!(parsed.aspect_mode, AspectMode::Contain);
     }
 }
