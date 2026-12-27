@@ -84,13 +84,44 @@ impl Default for AerocamConfig {
     }
 }
 
-/// Portable-first data directory: `./data` next to exe if writable, else `%LOCALAPPDATA%\AeroCam`.
+fn is_system_install_dir(dir: &std::path::Path) -> bool {
+    let lower = dir.to_string_lossy().to_ascii_lowercase();
+    lower.contains("\\program files\\")
+        || lower.contains("\\program files (x86)\\")
+        || lower.ends_with("\\program files")
+        || lower.ends_with("\\program files (x86)")
+        || lower.contains("\\windows\\")
+}
+
+fn dir_is_writable(dir: &std::path::Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".aerocam_probe_{}", std::process::id()));
+    match fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Uses `%LOCALAPPDATA%\AeroCam` when installed under Program Files (so non-admin launch always works),
+/// or `./data` next to exe in portable mode only when actually writable.
 pub fn get_data_dir() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            let local_data = parent.join("data");
-            if fs::create_dir_all(&local_data).is_ok() {
-                return local_data;
+            if !is_system_install_dir(parent) {
+                let local_data = parent.join("data");
+                if dir_is_writable(&local_data) {
+                    return local_data;
+                }
             }
         }
     }
@@ -162,5 +193,18 @@ mod tests {
         assert_eq!(parsed.fps, 24);
         assert_eq!(parsed.color_preset, ColorPreset::Studio);
         assert_eq!(parsed.aspect_mode, AspectMode::Contain);
+    }
+
+    #[test]
+    fn program_files_never_uses_portable_data_dir() {
+        assert!(is_system_install_dir(std::path::Path::new(
+            r"C:\Program Files\Aerocam"
+        )));
+        assert!(is_system_install_dir(std::path::Path::new(
+            r"C:\Program Files (x86)\Aerocam"
+        )));
+        assert!(!is_system_install_dir(std::path::Path::new(
+            r"D:\Portable\AeroCam"
+        )));
     }
 }

@@ -12,6 +12,7 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  RMDir /r "$INSTDIR\data"
   ${If} ${RunningX64}
     ${DisableX64FSRedirection}
     nsExec::ExecToLog '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\resources\AerocamVcam.dll"'

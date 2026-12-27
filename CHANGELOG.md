@@ -2,6 +2,11 @@
 
 Semua perubahan penting dicatat di file ini.
 
+## [1.1.3] - 2026-12-27
+
+### Perbaikan
+- Memperbaiki `get_data_dir()` agar instalasi di `Program Files` selalu menyimpan konfigurasi & sertifikat TLS di `%LOCALAPPDATA%\AeroCam` (serta menguji izin tulis nyata untuk mode portable), sehingga AeroCam bisa langsung dibuka tanpa perlu *Run as Administrator*.
+
 ## [1.1.2] - 2026-12-27
 
 ### Perbaikan

@@ -4,7 +4,7 @@
 
 ## Unduh & Instalasi
 
-1. Jalankan installer resmi `Aerocam_1.1.2_x64-setup.exe` (verifikasi checksum dengan file `Aerocam_1.1.2_x64-setup.exe.sha256` yang menyertainya).
+1. Jalankan installer resmi `Aerocam_1.1.3_x64-setup.exe` (verifikasi checksum dengan file `Aerocam_1.1.3_x64-setup.exe.sha256` yang menyertainya).
    - *Catatan:* Installer open-source ini belum bertanda tangan digital Authenticode (`NotSigned`). Verifikasi SHA-256 sebelum menjalankan.
 2. Atau pakai mode portable di folder `release/`: jalankan `Install_VirtualCam.bat` (Run as Administrator) lalu buka `Aerocam.exe`.
 3. Pilih **`Aerocam Virtual Camera`** di Zoom, Discord, OBS, Google Meet, atau Microsoft Teams.
