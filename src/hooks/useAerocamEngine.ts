@@ -461,14 +461,42 @@ export function useAerocamEngine() {
         pcRef.current.close();
       }
 
+      setLastError("");
       setTelemetry((prev) => ({
         ...prev,
+        deviceName: `Menyambung (${offer.device_name || "HP"})...`,
         latencyMs: null,
         bitrateMbps: null,
       }));
 
       const pc = new RTCPeerConnection({ iceServers: [] });
       pcRef.current = pc;
+
+      const iceTimeout = window.setTimeout(() => {
+        if (
+          pcRef.current === pc &&
+          pc.connectionState !== "connected" &&
+          pc.iceConnectionState !== "connected" &&
+          pc.iceConnectionState !== "completed"
+        ) {
+          setLastError(
+            "Sinyal HP diterima, tapi video WebRTC gagal tersambung (kemungkinan diblokir Windows Firewall). Klik tombol Firewall lalu coba lagi."
+          );
+        }
+      }, 6500);
+
+      pc.oniceconnectionstatechange = () => {
+        if (pcRef.current !== pc) return;
+        if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+          clearTimeout(iceTimeout);
+          setLastError("");
+        } else if (pc.iceConnectionState === "failed") {
+          clearTimeout(iceTimeout);
+          setLastError(
+            "Koneksi video WebRTC gagal (ICE failed). Klik tombol Firewall atau pastikan HP & PC di jaringan yang sama."
+          );
+        }
+      };
 
       pc.ondatachannel = (ev) => {
         const dc = ev.channel;
@@ -605,11 +633,14 @@ export function useAerocamEngine() {
       await waitIceGather(pc, 450);
 
       if (pcRef.current !== pc || !pc.localDescription) return;
-      await fetch(`${ipcBase}/ipc/answer`, {
+      const ansRes = await fetch(`${ipcBase}/ipc/answer`, {
         method: "POST",
         headers: ipcHeaders,
         body: JSON.stringify({ session_id: offer.session_id, sdp: pc.localDescription.sdp }),
       });
+      if (!ansRes.ok) {
+        setLastError(`Gagal mengirim balasan WebRTC ke server lokal (HTTP ${ansRes.status}).`);
+      }
     };
 
     const pollId = window.setInterval(async () => {
@@ -617,7 +648,10 @@ export function useAerocamEngine() {
         const res = await fetch(`${ipcBase}/ipc/poll`, {
           headers: { "X-Aerocam-Token": token },
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          console.warn("IPC poll rejected:", res.status);
+          return;
+        }
         const data = await res.json();
         if (data.offer) {
           await handleOffer(data.offer);

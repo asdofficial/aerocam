@@ -15,17 +15,11 @@
   ${If} ${RunningX64}
     ${DisableX64FSRedirection}
     nsExec::ExecToLog '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\resources\AerocamVcam.dll"'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam LAN"'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam LAN" dir=in action=allow protocol=TCP localport=8443 profile=private,domain'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam WebRTC"'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam WebRTC" dir=in action=allow program="$INSTDIR\aerocam.exe" profile=private,domain'
+    nsExec::ExecToLog '"$INSTDIR\aerocam.exe" --configure-firewall'
     ${EnableX64FSRedirection}
   ${Else}
     nsExec::ExecToLog '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\resources\AerocamVcam.dll"'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam LAN"'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam LAN" dir=in action=allow protocol=TCP localport=8443 profile=private,domain'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam WebRTC"'
-    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Aerocam WebRTC" dir=in action=allow program="$INSTDIR\aerocam.exe" profile=private,domain'
+    nsExec::ExecToLog '"$INSTDIR\aerocam.exe" --configure-firewall'
   ${EndIf}
 !macroend
 
@@ -35,11 +29,13 @@
     nsExec::ExecToLog '"$SYSDIR\regsvr32.exe" /u /s "$INSTDIR\resources\AerocamVcam.dll"'
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam LAN"'
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam WebRTC"'
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam WebView2 WebRTC"'
     ${EnableX64FSRedirection}
   ${Else}
     nsExec::ExecToLog '"$SYSDIR\regsvr32.exe" /u /s "$INSTDIR\resources\AerocamVcam.dll"'
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam LAN"'
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam WebRTC"'
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Aerocam WebView2 WebRTC"'
   ${EndIf}
   Delete /REBOOTOK "$INSTDIR\resources\AerocamVcam.dll.old"
   Delete /REBOOTOK "$INSTDIR\resources\AerocamVcam.dll.old2"

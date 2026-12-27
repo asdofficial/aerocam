@@ -772,4 +772,81 @@ mod tests {
         assert_eq!(payload.len(), 8);
         assert_eq!(payload.as_ptr(), unsafe { base_ptr.add(16) });
     }
+
+    #[tokio::test]
+    async fn full_signaling_roundtrip_phone_to_desktop_and_back() {
+        let vcam_shm = Arc::new(VcamShm::new());
+        let frame_worker = FrameWorker::spawn(vcam_shm.clone());
+        let state = Arc::new(AppServerState {
+            signaling: Mutex::new(SignalingState::default()),
+            vcam_shm,
+            frame_worker,
+            cert_pem: String::new(),
+            version: "1.1.2".to_string(),
+            pairing_token: "tok-e2e-123456".to_string(),
+        });
+
+        let mut phone_headers = HeaderMap::new();
+        phone_headers.insert("x-aerocam-token", HeaderValue::from_static("tok-e2e-123456"));
+
+        let mut desktop_headers = HeaderMap::new();
+        desktop_headers.insert(header::ORIGIN, HeaderValue::from_static("http://tauri.localhost"));
+        desktop_headers.insert("x-aerocam-token", HeaderValue::from_static("tok-e2e-123456"));
+
+        // 1. Phone posts offer
+        let offer_resp = phone_offer(
+            State(state.clone()),
+            phone_headers.clone(),
+            Json(SdpPayload {
+                session_id: "sess-1".to_string(),
+                sdp: "v=0-offer".to_string(),
+                device_name: Some("iPhone".to_string()),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(offer_resp.status(), StatusCode::OK);
+
+        // 2. Desktop polls /ipc/poll with Windows WebView2 Origin
+        let poll_resp = ipc_poll(State(state.clone()), desktop_headers.clone())
+            .await
+            .into_response();
+        assert_eq!(poll_resp.status(), StatusCode::OK);
+        let poll_bytes = axum::body::to_bytes(poll_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let poll_json: serde_json::Value = serde_json::from_slice(&poll_bytes).unwrap();
+        assert_eq!(poll_json["offer"]["session_id"], "sess-1");
+        assert_eq!(poll_json["offer"]["sdp"], "v=0-offer");
+
+        // 3. Desktop posts answer
+        let ans_status = ipc_answer(
+            State(state.clone()),
+            desktop_headers,
+            Json(SdpPayload {
+                session_id: "sess-1".to_string(),
+                sdp: "v=0-answer".to_string(),
+                device_name: None,
+            }),
+        )
+        .await;
+        assert_eq!(ans_status, StatusCode::OK);
+
+        // 4. Phone polls /api/phone/poll and receives answer
+        let phone_poll_resp = phone_poll(
+            State(state.clone()),
+            phone_headers,
+            Query(PollQuery {
+                session: Some("sess-1".to_string()),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(phone_poll_resp.status(), StatusCode::OK);
+        let phone_bytes = axum::body::to_bytes(phone_poll_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let phone_json: serde_json::Value = serde_json::from_slice(&phone_bytes).unwrap();
+        assert_eq!(phone_json["answer"]["sdp"], "v=0-answer");
+    }
 }

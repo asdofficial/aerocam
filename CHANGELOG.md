@@ -2,6 +2,12 @@
 
 Semua perubahan penting dicatat di file ini.
 
+## [1.1.2] - 2026-12-27
+
+### Perbaikan
+- Menambahkan aturan Windows Firewall inbound UDP untuk `msedgewebview2.exe` (`Aerocam WebView2 WebRTC`) di `--configure-firewall` dan installer NSIS agar paket media/ICE WebRTC dari iPhone & Android tidak diblokir Windows Defender Firewall.
+- Menampilkan progres koneksi real-time (*Menyambung video...* / peringatan jika ICE terblokir firewall) di desktop & mobile, serta menambahkan integration test E2E signaling Rust.
+
 ## [1.1.1] - 2026-12-27
 
 ### Perbaikan

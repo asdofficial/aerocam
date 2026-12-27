@@ -530,6 +530,7 @@
           const data = await res.json();
           if (thisPc !== pc) return;
           if (data.answer && thisPc.signalingState === "have-local-offer") {
+            setStatus("Menyambung video...", "conn");
             await thisPc.setRemoteDescription({ type: "answer", sdp: data.answer.sdp });
             while (remoteIceQueue.length > 0) {
               try { await thisPc.addIceCandidate(remoteIceQueue.shift()); } catch (err) { console.warn("ICE antrean gagal:", err); }

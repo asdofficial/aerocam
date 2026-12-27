@@ -660,6 +660,27 @@ fn run_elevated_and_wait(exe: &str, params: &str) -> Result<u32, String> {
     Ok(exit_code)
 }
 
+fn find_webview2_exes() -> Vec<String> {
+    let mut found = Vec::new();
+    for base in [
+        "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application",
+        "C:\\Program Files\\Microsoft\\EdgeWebView\\Application",
+    ] {
+        if let Ok(entries) = std::fs::read_dir(base) {
+            for entry in entries.flatten() {
+                let candidate = entry.path().join("msedgewebview2.exe");
+                if candidate.is_file() {
+                    let s = candidate.to_string_lossy().to_string();
+                    if !s.contains('"') && !s.chars().any(|c| c.is_control()) {
+                        found.push(s);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
 /// Runs inside the single elevated helper process (`--configure-firewall`).
 /// Derives exe path and port internally; never accepts arbitrary CLI arguments.
 pub fn configure_firewall_elevated_inner(port: u16) -> Result<(), String> {
@@ -739,6 +760,38 @@ pub fn configure_firewall_elevated_inner(port: u16) -> Result<(), String> {
     if !rtc_status.success() {
         return Err("Gagal menambahkan aturan firewall Aerocam WebRTC".to_string());
     }
+
+    // Allow inbound WebRTC UDP on WebView2 runtime (where Tauri's RTCPeerConnection runs)
+    let _ = Command::new(NETSH_EXE)
+        .args([
+            "advfirewall",
+            "firewall",
+            "delete",
+            "rule",
+            "name=Aerocam WebView2 WebRTC",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+
+    for wv_exe in find_webview2_exes() {
+        let wv_arg = format!("program={}", wv_exe);
+        let _ = Command::new(NETSH_EXE)
+            .args([
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                "name=Aerocam WebView2 WebRTC",
+                "dir=in",
+                "action=allow",
+                "protocol=UDP",
+                &wv_arg,
+                "profile=private,domain",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+
     Ok(())
 }
 
