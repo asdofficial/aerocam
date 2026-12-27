@@ -24,6 +24,7 @@ use crate::vcam_shm::{VcamShm, AEROCAM_MAX_HEIGHT, AEROCAM_MAX_WIDTH};
 
 const ALLOWED_ORIGINS: &[&str] = &[
     "tauri://localhost",
+    "http://tauri.localhost",
     "https://tauri.localhost",
     "http://localhost:1420",
 ];
@@ -669,6 +670,7 @@ mod tests {
     fn origin_allowlist_requires_known_origin_and_blocks_missing() {
         assert!(!is_allowed_origin(None));
         assert!(is_allowed_origin(Some("tauri://localhost")));
+        assert!(is_allowed_origin(Some("http://tauri.localhost")));
         assert!(is_allowed_origin(Some("https://tauri.localhost")));
         assert!(is_allowed_origin(Some("http://localhost:1420")));
         assert!(!is_allowed_origin(Some("https://evil.example")));

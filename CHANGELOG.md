@@ -2,6 +2,11 @@
 
 Semua perubahan penting dicatat di file ini.
 
+## [1.1.1] - 2026-12-27
+
+### Perbaikan
+- Menambahkan `http://tauri.localhost` (Origin default Tauri v2 WebView2 di Windows) ke `ALLOWED_ORIGINS` pada server IPC lokal (`src-tauri/src/server.rs`) agar koneksi kamera HP tidak tertahan di status *"Menyambung..."* pada build produksi Windows.
+
 ## [1.1.0] - 2026-12-27
 
 ### Keamanan (P0 & P1)
